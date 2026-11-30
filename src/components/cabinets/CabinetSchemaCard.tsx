@@ -105,7 +105,7 @@ export function CabinetSchemaCard({ cabinet }: { cabinet: Cabinet }) {
     let ft: 'text' | 'number' | 'date' | 'select' | 'boolean' = 'text';
     let rq = false;
     openModal({
-      title: 'Add metadata field',
+      title: 'Add document field',
       body: (
         <div>
           <div className="field">
@@ -204,7 +204,7 @@ export function CabinetSchemaCard({ cabinet }: { cabinet: Cabinet }) {
   return (
     <div className="card mb-4">
       <div className="card-head">
-        <span className="h3">Metadata schema</span>
+        <span className="h3">Document fields</span>
         {canCreateField && (
           <button className="btn btn-secondary btn-sm" onClick={handleNewField}>
             + Field
@@ -218,7 +218,7 @@ export function CabinetSchemaCard({ cabinet }: { cabinet: Cabinet }) {
           cols={cols}
           rows={schema}
           emptyMsg={
-            canCreateField ? 'No custom fields yet — add the first one.' : 'No custom fields yet.'
+            canCreateField ? 'No document fields yet — add the first one.' : 'No document fields yet.'
           }
         />
       )}

@@ -177,7 +177,7 @@ const byPrefix =
 export const CONFIG_RECORD_TYPES: AuditRecordType[] = [
   { value: 'role', label: 'Roles & permissions', actions: byPrefix('role.') },
   { value: 'department', label: 'Departments', actions: byPrefix('department.') },
-  { value: 'cabinet', label: 'Cabinets, access & metadata fields', actions: byPrefix('cabinet.') },
+  { value: 'cabinet', label: 'Cabinets, access & document fields', actions: byPrefix('cabinet.') },
   { value: 'folder', label: 'Folders', actions: byPrefix('folder.') },
   {
     value: 'workflow',

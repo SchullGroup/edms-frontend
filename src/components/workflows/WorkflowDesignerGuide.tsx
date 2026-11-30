@@ -17,7 +17,7 @@ const GUIDE_BODY = (
     </li>
     <li>
       A condition checks the document's <b>urgency</b>, <b>confidentiality</b>, or a{' '}
-      <b>metadata field</b> against a value — "Match: All" requires every rule to hold, "Any"
+      <b>document field</b> against a value — "Match: All" requires every rule to hold, "Any"
       requires just one.
     </li>
     <li>

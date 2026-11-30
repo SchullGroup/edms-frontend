@@ -37,7 +37,7 @@ export interface DocumentDetailsPanelProps {
   /** The values embedded on the document — a fallback for anyone who can't
    *  read `GET /documents/:id/metadata` (it needs `document_metadata:view`). */
   metadata: { fieldId: string; name: string; value?: string | null }[];
-  /** Shows "Edit metadata", which opens the editor in a dialog. */
+  /** Shows "Edit filing details", which opens the editor in a dialog. */
   canEditMetadata?: boolean;
   confidentiality: string;
   urgency: string;
@@ -96,7 +96,7 @@ export function DocumentDetailsPanel({
       showErrors: () => {},
     };
     openModal({
-      title: 'Edit metadata',
+      title: 'Edit filing details',
       body: <MetadataEditor fields={sorted} form={form} />,
       actions: [
         { label: 'Cancel' },
@@ -201,7 +201,7 @@ export function DocumentDetailsPanel({
         <span className="h3">Details</span>
         {canEdit && (
           <button className="btn btn-secondary btn-sm" onClick={openEditor}>
-            <Icon name="edit" size={13} /> Edit metadata
+            <Icon name="edit" size={13} /> Edit filing details
           </button>
         )}
       </div>

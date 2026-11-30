@@ -72,9 +72,9 @@ const RESOURCE_LABELS: Record<string, string> = {
   workflow: 'Workflow designs',
   workflow_instance: 'Running workflows (routing)',
   task: 'Workflow tasks',
-  document_metadata: 'Document metadata',
+  document_metadata: 'Filing details',
   document_access_request: 'Document access requests',
-  cabinet_metadata_field: 'Cabinet metadata fields',
+  cabinet_metadata_field: 'Document fields',
   cabinet_access: 'Cabinet access grants',
   control_exception: 'Audit findings',
 };

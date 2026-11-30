@@ -88,7 +88,7 @@ const TOPICS: Topic[] = [
     body: (
       <>
         <p>
-          <b>Search</b> looks through document titles, their metadata and the text inside them,
+          <b>Search</b> looks through document titles, their filing details and the text inside them,
           including text read from scanned pages. A newly uploaded document can take a few minutes
           before its text is searchable. Press <span className="kbd">/</span> anywhere to jump to
           the search box.
@@ -108,7 +108,7 @@ const TOPICS: Topic[] = [
   {
     id: 'upload',
     title: 'Upload and file documents',
-    keywords: 'add new file batch pdf image jpg png scan size type metadata',
+    keywords: 'add new file batch pdf image jpg png scan size type metadata filing details document fields',
     body: (
       <>
         <p>
@@ -360,7 +360,7 @@ const TOPICS: Topic[] = [
         <p>
           A workflow is a series of stages. For each stage choose who acts (a person or a role),
           which actions they can take, and how long they have. Conditions can send a document down
-          different paths by its urgency, confidentiality or a metadata field.
+          different paths by its urgency, confidentiality or a document field.
         </p>
         <p>
           Request changes isn’t available on the first stage, since there’s nothing to send it back

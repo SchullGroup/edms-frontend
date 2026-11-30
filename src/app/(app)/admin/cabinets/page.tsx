@@ -275,7 +275,7 @@ export default function CabinetDesignerPage() {
     openConfirm({
       title: `Delete "${activeCab.name}"?`,
       message:
-        'The cabinet is empty and will be permanently removed, along with its metadata schema and access grants. This cannot be undone.',
+        'The cabinet is empty and will be permanently removed, along with its document fields and access grants. This cannot be undone.',
       confirmLabel: 'Delete cabinet',
       danger: true,
       onConfirm: () =>
@@ -296,7 +296,7 @@ export default function CabinetDesignerPage() {
         <div>
           <div className="page-title">Cabinet Designer</div>
           <div className="page-sub">
-            Create cabinets and set each one’s metadata schema and access.
+            Create cabinets and set each one’s document fields and access.
           </div>
         </div>
       </div>
@@ -406,7 +406,7 @@ function CabinetDesignerSkeleton() {
         <div>
           <div className="page-title">Cabinet Designer</div>
           <div className="page-sub">
-            Create cabinets and set each one’s metadata schema and access.
+            Create cabinets and set each one’s document fields and access.
           </div>
         </div>
       </div>

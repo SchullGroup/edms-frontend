@@ -426,10 +426,10 @@ export function useUpdateDocumentMetadata() {
     onSuccess: (_, { id }) => {
       queryClient.invalidateQueries({ queryKey: documentKeys.metadata(id) });
       queryClient.invalidateQueries({ queryKey: documentKeys.detail(id) });
-      addToast('Metadata saved', 'success');
+      addToast('Filing details saved', 'success');
     },
     onError: (err: any) => {
-      addToast(err.response?.data?.message || 'Failed to save metadata', 'error');
+      addToast(err.response?.data?.message || 'Failed to save filing details', 'error');
     },
   });
 }
@@ -477,7 +477,7 @@ export class MetadataBatchError extends Error {
     public saved: string[],
     public cause: unknown,
   ) {
-    super((cause as any)?.response?.data?.message || 'Failed to save metadata');
+    super((cause as any)?.response?.data?.message || 'Failed to save filing details');
   }
 }
 
