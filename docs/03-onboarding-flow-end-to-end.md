@@ -366,7 +366,7 @@ fields" until 2026-10-06 — stale since the field editor shipped (2026-09-18).*
 | 3.1 | Create a cabinet | `POST /cabinets` `{name, description, departmentId, retentionPolicyId?}` | ✅ |
 | 3.2 | Attach to a department | same payload | ✅ — **this is what makes department-scoped document access work** |
 | 3.3 | Delegate the cabinet: grant its manager (role or user) `upload` / `edit` / `delete` | `POST /cabinets/:id/access` | ✅ Access card |
-| 3.4 | Define custom metadata fields | `POST /cabinets/:id/metadata-fields` | ✅ Metadata schema card (*was "⛔ backend only", stale — corrected 2026-10-06*) |
+| 3.4 | Define custom metadata fields | `POST /cabinets/:id/metadata-fields` | ✅ Document fields card (*was "⛔ backend only", stale — corrected 2026-10-06*) |
 | 3.5 | Build the folder tree — normally the cabinet's manager, on `/staff/cabinets` | `POST /cabinets/:cabinetId/folders` `{name, parentId?}` | ✅ needs `folder:create` **and** `upload` on the cabinet; sub-folders confirmed in testing 2026-10-08 |
 | 3.6 | Attach a retention policy | — | ⛔ no endpoint, no UI, no enforcement job |
 
@@ -990,7 +990,7 @@ npm run dev                # Web   :3000
 |---|---|---|---|
 | 1 | Create the department tree | `/admin/departments` *(was `/management/departments`, which is the management report)* | 200-row cap. One level of nesting only since `4a1373c` (2026-10-12) — a deeper parent is refused with `422 DEPARTMENT_DEPTH`, so cycles can't form |
 | 2 | Create cabinets, assign each to a department | `/admin/cabinets` | 100-row cap |
-| 3 | Define metadata fields | `/admin/cabinets` → Metadata schema | (*was "⛔ backend only" — stale, corrected 2026-10-06*) |
+| 3 | Define metadata fields | `/admin/cabinets` → Document fields | (*was "⛔ backend only" — stale, corrected 2026-10-06*) |
 | 4 | Delegate each cabinet — grant its manager `upload`/`edit`/`delete` | `/admin/cabinets` → Access | Grants to users need step 6 first; grants to roles don't. Cabinet and folder reads honour grants; document reads don't (Phase 4, re-checked 2026-10-15) |
 | 5 | Build folder trees (or leave to each cabinet's manager) | `/staff/cabinets` — not in a client_admin's sidebar; reach it via the URL or the Designer's "Open in Cabinets" | `folderId` isn't validated against `cabinetId`. 🟨 moved 2026-10-06, not verified live |
 | 6 | Invite users, assign departments and roles | `/admin/users` | Invitations are emailed (since 2026-09-18); the user sets their own password. *(Was: "You will set and communicate each password by hand.")* |

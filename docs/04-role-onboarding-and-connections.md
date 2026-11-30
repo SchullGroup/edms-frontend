@@ -282,7 +282,7 @@ This must be done in order; each step produces the input for the next.
 | 2 | **Create the department tree** | `/admin/departments` *(was `/management/departments` — that is the management report)* | `POST /departments` | ✅ One level of nesting since `4a1373c` (2026-10-12) |
 | 3 | **Create cabinets, assign to departments** | `/admin/cabinets` | `POST /cabinets` | ✅ |
 | 4 | **Delegate each cabinet** — grant its manager (a role or user) `upload`/`edit`/`delete` on it | `/admin/cabinets` → Access card | `POST /cabinets/:id/access` | ✅ (*was "⛔ no UI" here — stale since 2026-09-18, corrected 2026-10-06*) |
-| 5 | Define cabinet metadata fields | `/admin/cabinets` → Metadata schema card | `POST /cabinets/:id/metadata-fields` | ✅ (*same stale "⛔ no UI", corrected 2026-10-06*) |
+| 5 | Define cabinet metadata fields | `/admin/cabinets` → Document fields card | `POST /cabinets/:id/metadata-fields` | ✅ (*same stale "⛔ no UI", corrected 2026-10-06*) |
 | 6 | Build folder trees — usually by the cabinet's manager, not the admin | `/staff/cabinets` | `POST /cabinets/:id/folders` | 🟨 moved here from `/admin/cabinets` 2026-10-06, not yet verified live |
 | 6a | Restrict sensitive folders: set a tier, stop inheriting the cabinet's access, grant the roles or users who keep it | `/staff/cabinets` → open folder → **Permissions** (the admin's **Cabinet** link lists only their own department's cabinets since 2026-11-05; a link from Cabinet Designer or a document opens any other) | `PATCH /folders/:id/confidentiality`, `PATCH /folders/:id/inheritance`, `POST /folders/:id/access` | ✅ new 2026-11-04 (edms-backend PR #65), verified live. Tier and inheritance are client_admin only; the cabinet's manager can manage grants with folder `edit` |
 | 7 | **Create users, assign dept + roles** | `/admin/users` | `POST /users`, `POST /users/:id/roles`, `POST /users/:id/invitation` | ✅ "Invite user" emails a set-password link; the user is **Pending** until they use it, then Active (PR #49). Resend invite is offered for pending users and for active users who never signed in |
@@ -846,7 +846,7 @@ upload since 2026-10-09), cabinet access grants, and workflow definitions — au
 since DRIFT-05.
 
 **Broken:**
-- ~~⛔ **Metadata fields have no UI**~~ — the Metadata schema card and the upload form
+- ~~⛔ **Metadata fields have no UI**~~ — the Document fields card and the upload form
   both use them
 - ~~⛔ **Cabinet access grants have no UI**~~ — the Access card grants them; still not
   checked on document reads (doc 03 Phase 4)

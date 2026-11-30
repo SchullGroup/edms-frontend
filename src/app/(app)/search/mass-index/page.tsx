@@ -203,7 +203,7 @@ export default function MassIndexPage() {
         onSuccess: (saved) => {
           clearSaved(saved);
           addToast(
-            `Saved metadata on ${saved.length} document${saved.length === 1 ? '' : 's'}`,
+            `Saved filing details on ${saved.length} document${saved.length === 1 ? '' : 's'}`,
             'success',
           );
         },
@@ -234,7 +234,7 @@ export default function MassIndexPage() {
     </div>
   );
 
-  if (!canIndex) return explain("Your role can't change document metadata.");
+  if (!canIndex) return explain("Your role can't change filing details.");
   if (items === null) return <Skeleton height={240} radius={16} style={{ width: '100%' }} />;
   if (items.length === 0) {
     return explain('No documents picked. Select documents on Search, then choose Index selected.');
@@ -247,7 +247,7 @@ export default function MassIndexPage() {
           <div className="page-title">Index documents</div>
           <div className="page-sub">
             {`${items.length} document${items.length === 1 ? '' : 's'}. `}
-            Fill in each document&apos;s metadata, then save them all at once.
+            Fill in each document&apos;s filing details, then save them all at once.
           </div>
         </div>
         {back}
@@ -339,7 +339,7 @@ function CabinetTable({
   else if (cabinet && level && !editable) {
     notice = `Indexing needs Edit access on ${name}. Yours is ${level}, so these documents will be left out.`;
   } else if (cabinet && fields.length === 0) {
-    notice = 'This cabinet has no metadata fields to fill in.';
+    notice = 'This cabinet has no document fields to fill in.';
   }
 
   return (
