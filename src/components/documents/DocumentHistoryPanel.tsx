@@ -21,7 +21,7 @@ interface Props {
 const ACTION_LABEL: Record<string, string> = {
   'document.uploaded': 'Uploaded the document',
   'document.edited': 'Changed details',
-  'document.metadata_updated': 'Changed metadata',
+  'document.metadata_updated': 'Changed filing details',
   'document.version_created': 'Uploaded a new version',
   'document.version_restored': 'Restored a version',
   'document.deleted': 'Archived the document',

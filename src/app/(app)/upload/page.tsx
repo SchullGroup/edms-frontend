@@ -780,7 +780,7 @@ function IDUCard({
         {meta.fields.length > 0 && (
           <div className="mb-4">
             <div className="caption" style={{ fontWeight: 700, marginBottom: '6px' }}>
-              CABINET METADATA
+              FILING DETAILS
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start [&_.field]:mb-0!">
               {meta.fields.map((f) => {

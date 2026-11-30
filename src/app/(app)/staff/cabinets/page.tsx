@@ -613,7 +613,7 @@ export default function CabinetBrowserPage() {
                   className={`tab ${cabTab === 'schema' ? 'active' : ''}`}
                   onClick={() => setCabTab('schema')}
                 >
-                  Metadata schema
+                  Document fields
                 </button>
               )}
               {canGrantAccess && (

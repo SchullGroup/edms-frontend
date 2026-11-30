@@ -644,7 +644,7 @@ steps need a stage to have more than one other stage available to route to.
       appears above the fallback: badges **"Priority 1"** and **"Conditional"**, a target-stage
       dropdown, and a rule row defaulting to **Urgency → equals → Critical**.
 - [ ] **TP-Q4 (metadata fields are tenant-wide).** On that rule, change the field dropdown to
-      **"Metadata field"**. Confirm the fixed value dropdown is replaced by a metadata-field
+      **"Document field"**. Confirm the fixed value dropdown is replaced by a metadata-field
       dropdown **plus** a free-text value box. The field dropdown should list metadata fields
       from cabinets across the whole tenant, not just one cabinet — this workflow definition
       isn't tied to a specific cabinet, so that's intentional, not a bug.

@@ -429,7 +429,7 @@ below.)*
 - [x] Backend: values validated against the field type on write
 - [x] Backend: required-field enforcement on update
 - [x] Admin UI to add and delete fields (`/admin/cabinets` metadata panel; since 2026-10-06
-      also the cabinet's **Metadata schema** tab on `/staff/cabinets` for its manager — 🟨 not
+      also the cabinet's **Document fields** tab on `/staff/cabinets` for its manager — 🟨 not
       verified live there)
 - [x] Edit an existing field's name and required flag (`PATCH .../metadata-fields/:fieldId`)
       — *this box said the PATCH endpoint was unused; the Designer's "Edit" button has called it

@@ -33,7 +33,7 @@ export const DEFAULT_WORKFLOW_DEFINITION = {
 export const CONDITION_FIELDS: { value: WorkflowConditionField; label: string }[] = [
   { value: 'urgency', label: 'Urgency' },
   { value: 'confidentiality', label: 'Confidentiality' },
-  { value: 'metadata', label: 'Metadata field' },
+  { value: 'metadata', label: 'Document field' },
 ];
 
 const COMPARISON_OPERATORS: WorkflowConditionOperator[] = [
@@ -111,7 +111,7 @@ export function ruleValueIssue(
   rule: WorkflowConditionRule,
   metadataField?: Pick<CabinetMetadataField, 'name' | 'fieldType' | 'options'>,
 ): string | null {
-  if (rule.field === 'metadata' && !rule.metadata_field_id) return 'Choose a metadata field.';
+  if (rule.field === 'metadata' && !rule.metadata_field_id) return 'Choose a document field.';
   const list = isListOperator(rule.operator);
   if (list && (!Array.isArray(rule.value) || rule.value.length === 0)) {
     return 'Add at least one value.';
@@ -191,7 +191,7 @@ export function describeCondition(
     const value = Array.isArray(rule.value) ? rule.value.map(shown).join(', ') : shown(rule.value);
     const fieldLabel =
       rule.field === 'metadata'
-        ? (rule.metadata_field_id && fieldName?.(rule.metadata_field_id)) || 'metadata'
+        ? (rule.metadata_field_id && fieldName?.(rule.metadata_field_id)) || 'document field'
         : rule.field;
     // Symbols keep the canvas pill short enough to read without truncating.
     const symbol: Partial<Record<WorkflowConditionOperator, string>> = {
