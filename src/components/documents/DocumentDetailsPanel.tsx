@@ -16,13 +16,17 @@ import type {
   DocumentConfidentiality,
   DocumentMetadataField,
   DocumentUrgency,
+  DocumentWorkstream,
 } from '@/types/models';
 import { CONF_LEVELS, TOP_SECRET_LEVEL, URG_LEVELS } from '@/constants/documentLevels';
+import { WORKSTREAMS, workstreamLabel } from '@/constants/documentWorkstreams';
 import { MetadataFieldInput, isMetadataValueMissing, toInputValue } from './MetadataFieldInput';
 
 export interface DocumentDetailsPanelProps {
   documentId: string;
+  referenceNumber?: string | null;
   documentType?: string | null;
+  workstream?: DocumentWorkstream | null;
   cabinetId: string;
   /** The uploader; an `own`-scoped clearance covers only their documents. */
   createdBy?: string | null;
@@ -33,11 +37,11 @@ export interface DocumentDetailsPanelProps {
   /** The values embedded on the document — a fallback for anyone who can't
    *  read `GET /documents/:id/metadata` (it needs `document_metadata:view`). */
   metadata: { fieldId: string; name: string; value?: string | null }[];
-  /** Shows "Edit metadata", which opens the editor in a dialog. */
+  /** Shows "Edit filing details", which opens the editor in a dialog. */
   canEditMetadata?: boolean;
   confidentiality: string;
   urgency: string;
-  /** Shows "Change" on the classification rows (`PATCH /documents/:id`). */
+  /** Shows "Change" on the classification and workstream rows (`PATCH /documents/:id`). */
   canEditClassification?: boolean;
 }
 
@@ -60,7 +64,9 @@ function displayValue(field: Pick<DocumentMetadataField, 'fieldType'>, value?: s
 
 export function DocumentDetailsPanel({
   documentId,
+  referenceNumber,
   documentType,
+  workstream,
   cabinetId,
   createdBy,
   ownerName,
@@ -90,7 +96,7 @@ export function DocumentDetailsPanel({
       showErrors: () => {},
     };
     openModal({
-      title: 'Edit metadata',
+      title: 'Edit filing details',
       body: <MetadataEditor fields={sorted} form={form} />,
       actions: [
         { label: 'Cancel' },
@@ -166,17 +172,44 @@ export function DocumentDetailsPanel({
     });
   };
 
+  const openWorkstreamEditor = () => {
+    const form = { value: workstream ?? '' };
+    openModal({
+      title: 'Change workstream',
+      body: <WorkstreamEditor initial={form.value} onChange={(v) => (form.value = v)} />,
+      actions: [
+        { label: 'Cancel' },
+        {
+          label: 'Save changes',
+          kind: 'btn-primary',
+          onClick: () => {
+            const next = (form.value || null) as DocumentWorkstream | null;
+            if (next === (workstream ?? null)) return;
+            return updateDocument
+              .mutateAsync({ id: documentId, updates: { workstream: next } })
+              .then(() => undefined)
+              .catch(() => false);
+          },
+        },
+      ],
+    });
+  };
+
   return (
     <div className="card">
       <div className="card-head">
         <span className="h3">Details</span>
         {canEdit && (
           <button className="btn btn-secondary btn-sm" onClick={openEditor}>
-            <Icon name="edit" size={13} /> Edit metadata
+            <Icon name="edit" size={13} /> Edit filing details
           </button>
         )}
       </div>
       <div className="card-body" style={{ paddingTop: '6px' }}>
+        <div className="meta-row">
+          <span className="k">Reference</span>
+          <span className="v">{referenceNumber || '—'}</span>
+        </div>
         <div className="meta-row">
           <span className="k">Document ID</span>
           <span className="v">{documentId.substring(0, 8).toUpperCase()}</span>
@@ -184,6 +217,21 @@ export function DocumentDetailsPanel({
         <div className="meta-row">
           <span className="k">Type</span>
           <span className="v">{documentType || '—'}</span>
+        </div>
+        <div className="meta-row">
+          <span className="k">Workstream</span>
+          <span className="v flex items-center gap-2">
+            {workstreamLabel(workstream) ?? '—'}
+            {canEditClassification && (
+              <button
+                className="btn btn-ghost btn-sm"
+                aria-label="Change workstream"
+                onClick={openWorkstreamEditor}
+              >
+                Change
+              </button>
+            )}
+          </span>
         </div>
         <div className="meta-row">
           <span className="k">Cabinet</span>
@@ -238,6 +286,39 @@ export function DocumentDetailsPanel({
   );
 }
 
+/** The workstream dialog body; "None" takes the document out of its workstream. */
+function WorkstreamEditor({
+  initial,
+  onChange,
+}: {
+  initial: string;
+  onChange: (next: string) => void;
+}) {
+  const [value, setValue] = useState(initial);
+  return (
+    <div className="field" style={{ marginBottom: 0 }}>
+      <label htmlFor="doc-workstream">Workstream</label>
+      <select
+        id="doc-workstream"
+        className="input"
+        value={value}
+        onChange={(e) => {
+          setValue(e.target.value);
+          onChange(e.target.value);
+        }}
+      >
+        <option value="">None</option>
+        {WORKSTREAMS.map((w) => (
+          <option key={w.value} value={w.value}>
+            {w.label}
+          </option>
+        ))}
+      </select>
+      <div className="help">The line of work it belongs to. Search can filter by it.</div>
+    </div>
+  );
+}
+
 /** The classification dialog body. A confidentiality level the user isn't cleared
  *  to view is disabled: saving it would lock them out of the document. */
 function ClassificationEditor({
@@ -274,7 +355,7 @@ function ClassificationEditor({
           ))}
         </select>
         <div className="help">
-          Drives watermarking, download and print, and who can open the document.
+          Drives download and print, and who can open the document.
         </div>
       </div>
       <div className="field" style={{ marginBottom: 0 }}>

@@ -9,7 +9,6 @@ import { useUIStore } from '@/store/useUIStore';
 import { usePermissions } from '@/hooks/usePermissions';
 import { useConfidentialityClearance } from '@/hooks/useConfidentialityClearance';
 import { useRequestAccessPrompt } from '@/hooks/useRequestAccessPrompt';
-import { useAllUsers } from '@/apis/hooks/useUsers';
 import { useTask } from '@/apis/hooks/useTasks';
 import { useDocument } from '@/apis/hooks/useDocuments';
 import { useWorkflowInstance } from '@/apis/hooks/useWorkflowInstances';
@@ -17,12 +16,15 @@ import { useWorkflowTaskActions } from '@/components/workflowInstances/useWorkfl
 import { WorkflowDocumentViewer } from '@/components/workflowInstances/WorkflowDocumentViewer';
 import { WorkflowActivityPanel } from '@/components/workflowInstances/WorkflowActivityPanel';
 import { DocumentVersionsPanel } from '@/components/documents/DocumentVersionsPanel';
+import { DocumentSummaryPanel } from '@/components/documents/DocumentSummaryPanel';
 import { StatusBadge, UrgBadge } from '@/components/ui/Badges';
 import { Icon } from '@/components/ui/Icons';
 import { SkeletonPage } from '@/components/common/Skeleton';
 import { ErrorMessage } from '@/components/common/ErrorMessage';
 import { fmtDateTime } from '@/utils/helpers';
 import { documentsLabel, isActionedTaskDocument, taskDueAt } from '@/utils/workflowDocuments';
+import { needsSubmitter } from '@/hooks/useRouteToWorkflow';
+import { useDocumentViewSession } from '@/hooks/useDocumentViewSession';
 import type {
   DocumentAccessKind,
   Task,
@@ -49,11 +51,13 @@ interface PageDocument {
   versionNumber?: number;
   /** A Restricted document: the viewer can't open it. */
   restricted: boolean;
-  /** The viewer has Action access: stage actions may include it. */
+  /** The viewer can open it and has Action access: stage actions may include it. */
   actionable: boolean;
   /** Already actioned on this (still open) task: a partial action leaves it
    *  listed (edms-backend PR #52). Neither actionable nor held back. */
   actioned: boolean;
+  /** The access it lacks before it's actionable; empty when it is. */
+  missing: DocumentAccessKind[];
   /** The kinds of access the viewer may still request for it. */
   requestable: DocumentAccessKind[];
 }
@@ -63,13 +67,29 @@ interface PageDocument {
  *  returned was one the viewer could open and act on. */
 function accessFlags(access: WorkflowDocumentAccess | undefined, isLocked?: boolean) {
   const restricted = isLocked ?? (access ? !access.canView : false);
+  const missing: DocumentAccessKind[] = [];
   const requestable: DocumentAccessKind[] = [];
-  if (access?.canRequestView ?? restricted) requestable.push('view');
-  // Task documents say outright; workflow documents (shown until the task
-  // loads) don't, but the backend offers Action access whenever a document
-  // isn't actionable, and they mark a Restricted one `canRoute: false`.
-  if (access?.canRequestRoute ?? access?.canRoute === false) requestable.push('route');
-  return { restricted, actionable: access?.canRoute ?? !restricted, requestable };
+  if (restricted) {
+    // Acting needs opening first (product decision, 2026-11-12), whatever
+    // `canRoute` says: `GET /tasks/:id` and the workflow disagree on it here.
+    missing.push('view');
+    if (access?.canRequestView ?? true) requestable.push('view');
+    if (access?.canRequestRoute === true) {
+      missing.push('route');
+      requestable.push('route');
+    }
+  } else if (access?.canRoute === false) {
+    missing.push('route');
+    if (access.canRequestRoute ?? true) requestable.push('route');
+  }
+  return { restricted, actionable: missing.length === 0, missing, requestable };
+}
+
+/** "View access", "Action access" or both: what the documents still lack. */
+function neededAccess(docs: Pick<PageDocument, 'missing'>[]) {
+  const kinds = new Set(docs.flatMap((d) => d.missing));
+  if (kinds.has('view') && kinds.has('route')) return 'View and Action access';
+  return kinds.has('view') ? 'View access' : 'Action access';
 }
 
 /**
@@ -100,17 +120,12 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
   const { can } = usePermissions();
   const { allows } = useConfidentialityClearance();
   const { promptRequestAccess } = useRequestAccessPrompt();
-  const { data: usersData } = useAllUsers();
-  const users = usersData?.items || [];
 
   const { data: instance, isLoading, isError, refetch } = useWorkflowInstance(id);
 
-  // Person, role (within the task's department, if it has one), or a
-  // department-only task for someone in that department — the backend's rule.
-  // The department comes from `/auth/me`.
-  const isMineTask = (
-    t: Pick<Task, 'assigneeId' | 'assignedRoleId' | 'assignedRole' | 'assignedDepartmentId'>,
-  ) => !!me && isTaskForUser(t, me);
+  // Person, role (within the task's department, if it has one), a department-only
+  // task for someone in that department, or a group task the backend says we can action.
+  const isMineTask = (t: Task) => !!me && isTaskForUser(t, me);
   const departmentName = useDepartmentNames();
   // A workflow has no single current stage any more (edms-backend `919d0ef`):
   // its documents move on their own, so several tasks — at different stages, or
@@ -170,6 +185,8 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
   // itself fetches it too — same query, deduplicated). A Restricted document is
   // never fetched: it would only 403.
   const { data: selectedDoc } = useDocument(selected && !selected.restricted ? selected.id : '');
+  // Viewing time follows the selected document tab, once that document loaded.
+  useDocumentViewSession(selectedDoc?.id);
 
   const workflowName = instance?.workflowDefinition?.name || 'Workflow';
   useEffect(() => {
@@ -187,8 +204,10 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
   const focusMine = !!focusTask && isMineTask(focusTask);
   const canAct =
     !!me && instance?.status === 'in_progress' && focusActive && focusMine && canActPermission;
-  const currentActorName =
-    activeTasks[0] ? taskHolderLabel(activeTasks[0], departmentName) : 'Unassigned';
+  // The focus task's holder: in parallel branches, the other live tasks belong
+  // to other people.
+  const holderTask = focusActive ? focusTask : activeTasks[0];
+  const currentActorName = holderTask ? taskHolderLabel(holderTask, departmentName) : 'Unassigned';
   const disabledReason = !instance
     ? null
     : instance.status === 'closed'
@@ -219,8 +238,8 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
       (a !== 'review' || !arr.includes('approve')) && !(a === 'request_changes' && isFirstStage),
   );
 
-  // Stage actions only ever cover documents the caller has Action access to.
-  // The backend refuses an action that would touch any other. Acting on some
+  // Stage actions only ever cover documents the caller can open and has Action
+  // access to. The backend refuses an action that would touch any other. Acting on some
   // documents keeps this same task open with the rest; the ones already
   // actioned stay listed but count as neither actionable nor held back.
   const actionableDocuments = documents.filter((d) => d.actionable && !d.actioned);
@@ -235,23 +254,28 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
     heldBackDocuments,
     actionedDocumentIds: documents.filter((d) => d.actioned).map((d) => d.id),
     selectedDocumentId: selected?.actionable ? selected.id : undefined,
-    auditTargetId: selected?.id ?? id,
     instanceId: id,
     canAttachDocuments: can('workflow_instance', 'create'),
+    // A document added mid-workflow keeps the submitter of the ones already in it.
+    submitterId: needsSubmitter(instance?.workflowDefinition)
+      ? (taskDetail?.documents
+          ?.map((s) => s.workflowDocumentExecution.workflowInstanceDocument.submitterId)
+          .find(Boolean) ?? undefined)
+      : undefined,
     // A document added mid-workflow defaults to where the one on screen lives.
     uploadDefaults: {
       cabinetId: selectedDoc?.cabinetId,
       confidentiality: selectedDoc?.confidentiality,
       urgency: selectedDoc?.urgency,
     },
-    users,
     me: { id: me?.id ?? '', name: me?.name ?? '' },
   });
 
+  const needed = neededAccess(heldBackDocuments);
   const accessReason =
     documents.length === 1
-      ? 'You need Action access to this document before you can act on it.'
-      : 'You need Action access to the documents in this task before you can act on them.';
+      ? `You need ${needed} to this document before you can act on it.`
+      : `You need ${needed} to the documents in this task before you can act on them.`;
 
   if (isLoading) return <SkeletonPage charts={2} />;
   if (isError || !instance) {
@@ -356,9 +380,11 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
               ? disabledReason
               : actionableDocuments.length === 0
                 ? accessReason
-                : b.wholeTask && heldBack > 0
-                  ? `${b.label} covers every document in this task, and ${heldBack === 1 ? 'one needs' : `${heldBack} need`} Action access first`
-                  : null;
+                : b.action === 'delegate' && focusTask?.assignedGroupId
+                  ? "Group tasks can't be delegated. A supervisor can reassign it to one person."
+                  : b.wholeTask && heldBack > 0
+                    ? `${b.label} covers every document in this task, and ${heldBack === 1 ? 'one needs' : `${heldBack} need`} ${needed} first`
+                    : null;
             return (
               <button
                 key={b.action}
@@ -386,8 +412,8 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
         {canAct && heldBack > 0 && actionableDocuments.length > 0 && (
           <>
             {' '}
-            {heldBack === 1 ? 'One document needs' : `${heldBack} documents need`} Action access
-            before you can act on {heldBack === 1 ? 'it' : 'them'}, so Delegate and Close are
+            {heldBack === 1 ? 'One document needs' : `${heldBack} documents need`} {needed} before
+            you can act on {heldBack === 1 ? 'it' : 'them'}, so Delegate and Close are
             unavailable.
           </>
         )}
@@ -479,7 +505,6 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
                   : selected.requestable.filter((k) => k === 'view')
               }
               viewerId={me.id}
-              viewerName={me.name}
             />
           )}
           {selected && selectedDoc && (
@@ -514,15 +539,19 @@ function WorkflowInstanceView({ params }: { params: Promise<{ id: string }> }) {
             </div>
           )}
 
+          {/* Only once the document itself loaded: a Restricted one is never fetched. */}
+          {selected && selectedDoc && (
+            <DocumentSummaryPanel key={selected.id} documentId={selected.id} />
+          )}
+
           {selected && selectedDoc && (
             <DocumentVersionsPanel
               documentId={selected.id}
+              documentTitle={selectedDoc.title}
               currentVersionId={selectedDoc.currentVersionId}
               canView={can('document_version', 'view')}
-              canDownload={allows(selectedDoc, 'download')}
               canEdit={false}
               canUploadVersion={canUploadRevision}
-              getUploaderName={(userId) => users.find((u) => u.id === userId)?.name || 'User'}
             />
           )}
 

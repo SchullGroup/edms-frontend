@@ -259,6 +259,20 @@ a:hover { text-decoration: underline; }
 .kpi .kl { font-size: 10px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: .09em; order: 1; margin-bottom: 9px; }
 .kpi .kd { font-size: 11.5px; font-weight: 700; margin-top: 7px; display: inline-flex; align-items: center; gap: 4px; order: 3; }
 .kpi .kd.up { color: var(--status-closed); } .kpi .kd.down { color: var(--status-overdue); }
+.kpi .kv-of { font-size: 13px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+
+/* Supervisor Team Overview: "Waiting on you" beside the oldest open items */
+.overview-body { display: grid; grid-template-columns: 1fr 1.6fr; gap: 16px; align-items: start; }
+@media (max-width: 1023px) { .overview-body { grid-template-columns: 1fr; } }
+.wait-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border); color: var(--ink); text-decoration: none; transition: background .1s; }
+.wait-row:last-child { border-bottom: 0; }
+.wait-row:hover { background: color-mix(in srgb, var(--ink) 6%, var(--panel)); }
+.wait-row svg { color: var(--muted); flex-shrink: 0; }
+.wait-stack { display: flex; flex-direction: column; gap: 2px; }
+.wait-row .wn { font-size: 26px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.wait-row .wl { font-size: 13px; color: var(--muted); }
+.wait-row.urgent .wn { color: var(--status-overdue); }
+a.task-row { color: var(--ink); text-decoration: none; }
 
 /* ---------- Badges / chips ---------- */
 .badge { display: inline-flex; align-items: center; gap: 4px; border-radius: 99px; padding: 2.5px 9px; font-size: 10.5px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; border: 1px solid transparent; }
@@ -323,8 +337,10 @@ a:hover { text-decoration: underline; }
 .rowlist { display: flex; flex-direction: column; }
 .task-row { display: flex; align-items: center; gap: 12px; padding: var(--row-pad) 20px; border-bottom: 1px solid var(--border); cursor: pointer; position: relative; transition: background .1s; }
 .task-row:last-child { border-bottom: 0; }
-.task-row:hover { background: var(--panel-2); }
 .task-row.overdue { box-shadow: inset 3px 0 0 var(--status-overdue); background: color-mix(in srgb, var(--status-overdue) 3%, var(--panel)); }
+/* The whole row is the link, so hover darkens it clearly (ink mixes the right way in both themes). */
+.task-row:hover { background: color-mix(in srgb, var(--ink) 6%, var(--panel)); }
+.task-row.overdue:hover { background: color-mix(in srgb, var(--status-overdue) 9%, var(--panel)); }
 .task-main { flex: 1; min-width: 0; }
 .task-title { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: -.005em; }
 .task-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
@@ -442,6 +458,8 @@ input[type="checkbox"] { accent-color: var(--focus); }
 .switch i::before { content: ""; position: absolute; width: 15px; height: 15px; border-radius: 50%; background: #fff; top: 3px; left: 3px; transition: .16s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
 .switch input:checked + i { background: var(--status-closed); }
 .switch input:checked + i::before { left: 20px; }
+.switch input:focus-visible + i { outline: 2px solid var(--focus); outline-offset: 2px; }
+.switch input:disabled + i { opacity: .55; cursor: not-allowed; }
 [data-theme="dark"] .switch input:checked + i { background: var(--focus); }
 
 /* ---------- Tabs ---------- */
@@ -523,12 +541,24 @@ input[type="checkbox"] { accent-color: var(--focus); }
 .persona-btn .pr { font-size: 11px; color: var(--muted); margin-top: 1px; }
 .persona-btn .arrow { margin-left: auto; color: var(--muted); }
 @media (max-width: 900px) { .login-wrap { grid-template-columns: 1fr; } .login-hero { display: none; } }
+/* A button that reads as a text link (no browser border or padding). */
+.text-btn { background: none; border: 0; padding: 0; cursor: pointer; }
+.text-btn:disabled { cursor: default; }
+/* Two-step sign-in: one box per digit (`CodeBoxes`) */
+.otp-box { width: 100%; min-width: 0; height: 56px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--panel); color: var(--ink); text-align: center; font-family: inherit; font-size: 22px; font-weight: 600; caret-color: var(--focus); transition: border-color .12s, box-shadow .12s; }
+.otp-box:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus) 18%, transparent); }
+.otp-box[aria-invalid="true"] { border-color: var(--status-overdue); }
+.otp-box[aria-invalid="true"]:focus { box-shadow: 0 0 0 4px color-mix(in srgb, var(--status-overdue) 18%, transparent); }
+.otp-box:disabled { opacity: .65; }
+.mfa-card { background: var(--panel); border: 1px solid var(--border); border-radius: 20px; box-shadow: 0 1px 2px rgba(22,24,29,.04), 0 16px 48px rgba(22,24,29,.07); padding: 32px 32px 24px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.mfa-icon { width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: var(--focus); background: color-mix(in srgb, var(--focus) 13%, transparent); }
 
 /* ---------- Breadcrumb ---------- */
 .crumbs { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); margin-bottom: 10px; flex-wrap: wrap; }
 .crumbs a { color: var(--muted); } .crumbs a:hover { color: var(--focus); }
 .crumbs .sep { opacity: .5; }
 .crumbs .cur { color: var(--ink); font-weight: 600; }
+.crumbs .back { display: inline-flex; align-items: center; gap: 4px; }
 
 /* ---------- Document detail 3-panel ---------- */
 .doc-layout { display: grid; grid-template-columns: 52fr 24fr 24fr; gap: 16px; align-items: start; }
@@ -543,8 +573,6 @@ input[type="checkbox"] { accent-color: var(--focus); }
    instead of the fixed 480px column this was left at from an earlier fixture
    mockup, which squeezed real documents into a narrow strip. */
 .doc-page { background: #fff; width: 100%; max-width: 900px; min-height: 500px; box-shadow: 0 6px 24px rgba(0,0,0,.4); border-radius: 4px; position: relative; overflow: hidden; flex-shrink: 0; }
-.doc-page .watermark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; overflow: hidden; }
-.doc-page .watermark span { transform: rotate(-32deg); font-size: 42px; font-weight: 800; color: rgba(222,91,109,.12); letter-spacing: .1em; white-space: nowrap; text-transform: uppercase; font-family: Inter, Arial, sans-serif; }
 .sig-field { position: absolute; border: 2px dashed var(--status-progress); background: rgba(59,111,212,.07); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-family: Inter, Arial, sans-serif; font-size: 10px; color: var(--status-progress); font-weight: 700; }
 .sig-field.signed { border-style: solid; border-color: var(--status-closed); background: rgba(33,154,111,.06); color: var(--status-closed); font-family: "Segoe Script", cursive; font-size: 16px; }
 
@@ -565,8 +593,6 @@ input[type="checkbox"] { accent-color: var(--focus); }
 .pdf-pages { width: max-content; min-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .pdf-page { position: relative; background: #fff; box-shadow: 0 6px 24px rgba(0,0,0,.4); border-radius: 2px; overflow: hidden; flex-shrink: 0; --scale-round-x: 1px; --scale-round-y: 1px; }
 .pdf-page canvas { display: block; }
-.pdf-page .watermark { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; pointer-events: none; overflow: hidden; }
-.pdf-page .watermark span { transform: rotate(-32deg); font-weight: 800; color: rgba(222,91,109,.14); letter-spacing: .1em; white-space: nowrap; text-transform: uppercase; font-family: Inter, Arial, sans-serif; }
 .pdf-view-toggle { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
 .pdf-view-toggle:hover, .pdf-view-toggle[aria-pressed="true"] { background: rgba(255,255,255,.12); }
 .pdf-view-toggle:focus-visible { outline: 2px solid #8FB3FF; outline-offset: 1px; }
@@ -675,8 +701,10 @@ mark { background: color-mix(in srgb, var(--status-pending) 28%, transparent); c
 
 .wfd-toolbar { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 20px; overflow: hidden; }
 .wfd-crumbrow { padding: 10px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; }
-.wfd-crumb-select { appearance: none; background: transparent repeat scroll 0 0 / auto padding-box border-box; border: none; font: inherit; font-weight: 700; font-size: 13px; color: var(--ink); cursor: pointer; padding: 2px 18px 2px 2px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23878FA1' stroke-width='1.5' fill='none'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right center; }
-.wfd-archived-toggle { background: none; border: 0; padding: 0; cursor: pointer; color: var(--focus); margin-left: auto; }
+.wfd-back { background: none; border: 0; padding: 0; cursor: pointer; color: var(--focus); }
+.wfd-back:hover { text-decoration: underline; }
+.wf-name-link { color: var(--ink); }
+.wf-name-link:hover { text-decoration: underline; }
 .wfd-toolrow { padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .wfd-saved-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; color: var(--status-closed); opacity: 0; transform: translateY(2px); transition: opacity .2s cubic-bezier(.2,0,0,1), transform .2s cubic-bezier(.2,0,0,1); pointer-events: none; }
 .wfd-saved-pill.show { opacity: 1; transform: translateY(0); }
@@ -708,6 +736,7 @@ mark { background: color-mix(in srgb, var(--status-pending) 28%, transparent); c
 .wf-node.selected { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 16%, transparent); }
 .wf-node-name { font-size: 13px; font-weight: 700; line-height: 1.3; }
 .wf-node-meta { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
+.wf-node-join { color: var(--status-progress); font-weight: 700; }
 .wf-node-tags { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
 .wf-node-tag { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 9.5px; font-weight: 600; color: var(--muted); }
 
@@ -723,14 +752,19 @@ mark { background: color-mix(in srgb, var(--status-pending) 28%, transparent); c
 .wfd-arrow-plain { fill: var(--muted); }
 .wfd-arrow-conditional { fill: var(--status-pending); }
 .wfd-arrow-fallback { fill: var(--status-closed); }
+/* Parallel branches all run: blue, and a heavier line than a plain one. */
+.wfd-connector-parallel { stroke: var(--status-progress); stroke-width: 3; }
+.wfd-arrow-parallel { fill: var(--status-progress); }
 .wfd-branch-label { position: absolute; z-index: 2; transform: translate(-50%, -50%); max-width: 136px; overflow: hidden; text-overflow: ellipsis; font-size: 9.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; pointer-events: auto; border: 0; cursor: pointer; }
 .wfd-branch-label.conditional { color: var(--status-pending); background: color-mix(in srgb, var(--status-pending) 16%, var(--panel)); }
 .wfd-branch-label.fallback { color: var(--status-closed); background: color-mix(in srgb, var(--status-closed) 16%, var(--panel)); }
+.wfd-branch-label.parallel { color: var(--status-progress); background: color-mix(in srgb, var(--status-progress) 16%, var(--panel)); }
 
 /* Transitions panel (side panel, next to Stage properties) */
 .wfd-transition-card { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
 .wfd-tag-conditional { color: var(--status-pending); border-color: color-mix(in srgb, var(--status-pending) 40%, var(--border)); background: color-mix(in srgb, var(--status-pending) 12%, var(--surface)); }
 .wfd-tag-fallback { color: var(--status-closed); border-color: color-mix(in srgb, var(--status-closed) 40%, var(--border)); background: color-mix(in srgb, var(--status-closed) 12%, var(--surface)); }
+.wfd-tag-parallel { color: var(--status-progress); border-color: color-mix(in srgb, var(--status-progress) 40%, var(--border)); background: color-mix(in srgb, var(--status-progress) 12%, var(--surface)); }
 .wfd-rule-row { display: flex; align-items: center; gap: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px; flex-wrap: wrap; }
 
 /* Stage panel's Properties/Transitions tab bar */

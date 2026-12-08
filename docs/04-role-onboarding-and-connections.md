@@ -2,6 +2,14 @@
 
 **Status:** Written 2026-08-29 against the current code.
 
+> **Re-checked 2026-10-16** against the live API — **the staff Day one step 7 conflict is
+> settled: the live database differs from the seed.** `tjoel+staff_finance`,
+> `supervisor_finance`, `management_ops` and `auditor` all hold `workflow:view:global` and
+> get 200 from `GET /workflows`, so routing works on the live tenant and the 2026-10-08 test
+> was right. The seed still lacks the grant, so DRIFT-14 is now a 🟠 seed-only gap: a
+> freshly seeded tenant would still block routing for these roles. Grant lists below are
+> **the seed's**.
+
 > **Re-checked 2026-10-15** against `edms-backend` `dev` (`9998e05`, 134 routes) and this
 > repo (58 pages). The dated revision notes below are history, and several of their
 > statements no longer hold:
@@ -92,14 +100,14 @@ Status markers are the same as doc 02: ✅ Done · 🟨 Partial · 🟥 Mock · 
 ```
                       ┌──────────────────────────────┐
                       │  SCHULLTECH_ADMIN (Adaeze)   │  🟥 mock portal
-                      │  Vendor operations           │  18 grants, no document:*
+                      │  Vendor operations           │  21 grants, no document:*
                       │  /platform                   │  Cannot read customer documents
                       └──────────────┬───────────────┘
                                      │  H1: provisions the tenant
                                      │      + the first admin account
                                      ▼
                       ┌──────────────────────────────┐
-                      │  CLIENT_ADMIN (Bola)         │  72 grants, 71 global
+                      │  CLIENT_ADMIN (Bola)         │  77 grants, 76 global
                       │  Tenant system owner         │  Only role bypassing
                       │  /admin                      │  cabinet access checks
                       └──┬────────┬────────┬─────────┘
@@ -112,7 +120,7 @@ Status markers are the same as doc 02: ✅ Done · 🟨 Partial · 🟥 Mock · 
         ▼                         ▼                           ▼
 ┌──────────────────┐   ┌──────────────────┐      ┌─────────────────────────┐
 │  STAFF (Chika)   │   │ SUPERVISOR(David)│      │  MANAGEMENT (Eniola)    │
-│  29 grants       │   │  40 grants       │      │  27 grants, read-mostly │
+│  29 grants       │   │  40 grants       │      │  29 grants, read-mostly │
 │  own / department│   │  department      │      │  global                 │
 │  /staff          │   │  /supervisor     │      │  /management            │
 └────────┬─────────┘   └────────┬─────────┘      └────────────┬────────────┘
@@ -131,21 +139,22 @@ Status markers are the same as doc 02: ✅ Done · 🟨 Partial · 🟥 Mock · 
                     │  H7: every action above emits an audit entry
                     ▼            ✅ written since 2026-09-18 (DRIFT-11)
          ┌──────────────────────────────┐
-         │  INTERNAL_AUDITOR (Femi)     │  26 grants, read-mostly global
+         │  INTERNAL_AUDITOR (Femi)     │  31 grants, read-mostly global
          │  Independent assurance       │  No document/cabinet/user edits
          │  /auditor                    │  🟨 trail real; dashboard SEED
          └──────────────────────────────┘
 ```
 
-*Grant counts re-counted 2026-10-15 from `prisma/seed-system.ts` (they were 3 / 45 / 14 /
-18 / 10 / 10, the pre-2026-09-16 seed). "Read-mostly": management and the auditor read
+*Grant counts re-counted 2026-10-29 from `prisma/seed-system.ts`: control exceptions
+(`51e9d85`) added 1 to `client_admin`, 2 to management and 4 to the auditor. Before
+2026-09-16 they were 3 / 45 / 14 / 18 / 10 / 10. "Read-mostly": management and the auditor read
 tenant-wide, and can also act on their own tasks, route their own documents and delegate.*
 
 **The two structural observations** *(re-checked 2026-10-15)*:
 
 1. ~~**Every arrow into the auditor is broken.**~~ H7 works now: audit entries are written
-   automatically and `/auditor/trail` reads them (DRIFT-11). The auditor's *dashboard* and
-   *findings* are still fixture data.
+   automatically and `/auditor/trail` reads them (DRIFT-11). The auditor's *dashboard* is
+   still fixture data; *findings* gave way to control exceptions on 2026-10-29 (✅ live 2026-11-12).
 2. **`client_admin` is still close to a single point of failure.** Five of the seven
    handoffs originate with them. Since 2026-10-06 a cabinet can be *delegated*: a user
    granted `delete` on it manages its folders, metadata schema and access grants from
@@ -161,7 +170,7 @@ tenant-wide, and can also act on their own tasks, route their own documents and 
 
 ### Identity and rights
 
-**Backend grants — 18** *(re-counted 2026-10-15; this said "exactly three" — `workflow:view`,
+**Backend grants — 21** *(re-counted 2026-11-09: +`access_rule:view/create/delete` from PR #67, on live since the 2026-11-11 re-seed; 18 on 2026-10-15. Before that it said "exactly three" — `workflow:view`,
 `workflow:route`, `audit:view` — before the 2026-09-16 RBAC refactor)*:
 
 ```
@@ -170,6 +179,7 @@ workflow_instance: view, create, route, close                  (global)
 task:              view, action, reassign                      (global)
 delegation:        view, end (global) · create (own)
 audit:             view, export                                (global)
+access_rule:       view, create, delete                        (global, PR #67)
 document_access_request: create
 ```
 
@@ -213,6 +223,7 @@ records, that is a serious and correct architectural decision.
 | Enable a feature for one tenant | ⛔ No flag model, no evaluation logic in either codebase. |
 | Investigate a customer's issue | ⛔ Correctly cannot — no document access. Would need the impersonation flow that doesn't exist yet. |
 | Check queue depth / worker health | ⛔ `GET /health` returns `{status:'ok', timestamp}`. No DB probe, no Redis probe, no queue metrics. |
+| Two-step sign-in | ✅ *(2026-11-10, tickets 09–10, verified live)* Set up at sign-in when an admin requires it, since 2026-11-13 (app or email codes); account menu → **Security** (`/account/security`) shows the status. Unlike the rest of this portal it's real: the same backend MFA every role uses |
 
 ### Why this is Phase 2 work, not neglect
 
@@ -247,10 +258,13 @@ The `/platform` portal is a design prototype for a phase that hasn't started.
 
 ### Identity and rights
 
-**72 grants — 71 `global`, 1 `own`** *(re-counted 2026-10-15; was "45 grants, every one
-`global`")*. Documents (including comments, signatures and access requests), versions,
-locks, metadata, cabinets, metadata fields, cabinet access, folders, departments, users,
-roles, workflows, workflow instances, tasks, delegations, audit and circulars.
+**77 grants — 76 `global`, 1 `own`** *(re-counted 2026-11-09: +`document:download_original`
+and `access_rule:view/create/delete` from PR #67, on live since 2026-11-11; 73 on 2026-10-29
+(+`control_exception:view`), 72 on 2026-10-15, "45 grants, every one `global`" before)*. Documents (including comments,
+signatures and access requests), versions, locks, metadata, cabinets, metadata fields,
+cabinet access, folders, departments, users, roles, workflows, workflow instances, tasks,
+delegations, audit, circulars, read-only control exceptions, IP and country access rules,
+and the unmarked original file.
 
 Two unique properties:
 - The **only** role in `CABINET_ACCESS_BYPASS_ROLES` — sees every cabinet regardless of grants
@@ -268,16 +282,19 @@ This must be done in order; each step produces the input for the next.
 | 2 | **Create the department tree** | `/admin/departments` *(was `/management/departments` — that is the management report)* | `POST /departments` | ✅ One level of nesting since `4a1373c` (2026-10-12) |
 | 3 | **Create cabinets, assign to departments** | `/admin/cabinets` | `POST /cabinets` | ✅ |
 | 4 | **Delegate each cabinet** — grant its manager (a role or user) `upload`/`edit`/`delete` on it | `/admin/cabinets` → Access card | `POST /cabinets/:id/access` | ✅ (*was "⛔ no UI" here — stale since 2026-09-18, corrected 2026-10-06*) |
-| 5 | Define cabinet metadata fields | `/admin/cabinets` → Metadata schema card | `POST /cabinets/:id/metadata-fields` | ✅ (*same stale "⛔ no UI", corrected 2026-10-06*) |
+| 5 | Define cabinet metadata fields | `/admin/cabinets` → Document fields card | `POST /cabinets/:id/metadata-fields` | ✅ (*same stale "⛔ no UI", corrected 2026-10-06*) |
 | 6 | Build folder trees — usually by the cabinet's manager, not the admin | `/staff/cabinets` | `POST /cabinets/:id/folders` | 🟨 moved here from `/admin/cabinets` 2026-10-06, not yet verified live |
+| 6a | Restrict sensitive folders: set a tier, stop inheriting the cabinet's access, grant the roles or users who keep it | `/staff/cabinets` → open folder → **Permissions** (the admin's **Cabinet** link lists only their own department's cabinets since 2026-11-05; a link from Cabinet Designer or a document opens any other) | `PATCH /folders/:id/confidentiality`, `PATCH /folders/:id/inheritance`, `POST /folders/:id/access` | ✅ new 2026-11-04 (edms-backend PR #65), verified live. Tier and inheritance are client_admin only; the cabinet's manager can manage grants with folder `edit` |
 | 7 | **Create users, assign dept + roles** | `/admin/users` | `POST /users`, `POST /users/:id/roles`, `POST /users/:id/invitation` | ✅ "Invite user" emails a set-password link; the user is **Pending** until they use it, then Active (PR #49). Resend invite is offered for pending users and for active users who never signed in |
-| 8 | **Design and publish workflows** | `/admin/workflows` | `POST /workflows`, `/publish` | ✅ authorized since 2026-09-04 (DRIFT-05). ⚠️ Only admins can *list* them — DRIFT-14 |
+| 8 | **Design and publish workflows** | `/admin/workflows` → `/admin/workflows/[id]` | `POST /workflows`, `/publish` | ✅ authorized since 2026-09-04 (DRIFT-05). ⚠️ On a freshly seeded tenant only admins can *list* them — DRIFT-14 (the live tenant's roles hold the grant, re-tested 2026-10-16) |
+| 8a | Optional: set up user groups for stages that any of several people can pick up | `/admin/user-groups` → New group → add members; then the designer's **Group** tab | `GET`/`POST /user-groups`, `GET`/`PATCH /user-groups/:groupId`, `POST`/`DELETE /user-groups/:groupId/members` | ✅ (product owner's call 2026-11-23) adding members and a group stage verified live 2026-11-23 ("Reviewers" on Finance Invoice Workflow v2, one invoice reviewed and approved); create, rename, remove and deactivate checked only against mocked responses. Only active members whose role can act on tasks receive the work; an inactive or empty group makes routing to that stage fail (422) |
 | 9 | Set retention and confidentiality policy | `/admin/policies` | `GET`/`PATCH /sla/configuration`, `/sla/holidays` (SLA tab only) | 🟨 SLA tab real since 2026-10-08; retention and confidentiality tabs still `SEED.policies` |
 | 10 | Apply branding | `/admin/branding` | — | 🟥 saved in this browser only (since 2026-10-12); other users don't see it |
 | 11 | Publish a welcome circular | `/circulars/manage` (`/admin/circulars` redirects) | `POST /circulars`, `POST /circulars/:id/publish` | ✅ wired 2026-10-05 *(confirmed by the product owner’s testing, 2026-10-09)* |
 | 12 | Review the tenant audit trail | `/admin/audit` | `GET /audit`, `/audit/verify` | ✅ wired 2026-09-18 (was `SEED.audit`) |
+| 13 | Optional: block or allow networks and countries | `/admin/access-rules` | `GET`/`POST /access-rules`, `DELETE /access-rules/:id` | ✅ wired 2026-11-11 (block rule verified live). Before any **allow** rule, include the web app server's address: sign-in reaches the API from there. Country rules need `GEO_COUNTRY_HEADER` on the server, not set on live |
 
-**Steps 2, 3, 4, 5, 7, 8 and 12 are real; step 6 is wired but not yet verified live.** Everything else is either missing a UI or writes
+**Steps 2, 3, 4, 5, 6a, 7, 8, 12 and 13 are real; step 6 is wired but not yet verified live.** Everything else is either missing a UI or writes
 only to localStorage.
 
 ### First week
@@ -313,17 +330,20 @@ once the Access card shipped.
 | Read `top_secret` documents | ❌ **nobody can** | — |
 | Configure retention | ❌ | 🟥 |
 | Configure SLA settings | ✅ | ✅ `/admin/policies` SLA tab |
+| Choose what the watermark shows | ✅ PR #78 | ✅ `/admin/policies` Watermark tab (verified live 2026-11-25) |
 | Configure branding | ❌ | 🟥 |
 | Publish circulars | ✅ `circular:*` at `global` scope | ✅ wired 2026-10-05 *(confirmed by the product owner’s testing, 2026-10-09)* |
 | View the audit trail | ✅ | ✅ wired 2026-09-18 |
+| Two-step sign-in: require it per user, and reset it for someone who lost their device | ✅ | ✅ *(2026-11-13, `backend-dev-2026-11-12/03`, verified live)* `/admin/users`: a **Two-step** column (On · method / Not set up / Off, and Required; a line under Status since 2026-11-23); **Require two-step** / **Stop requiring two-step** (department or global `user:edit`, not on your own row); **Require two-step sign-in** on the invite form. The user sets it up at their next sign-in. **Reset two-step** (global `user:edit`) only for users who have it on: a still-required user sets it up again, otherwise the password alone signs them in. Their own status is under account menu → **Security** |
 
 ### Where it breaks, ranked
 
 *Re-ranked 2026-10-15. Items 1–3 were all fixed; kept struck through.*
 
 1. ✅ ~~**The workflow designer they own has no authorization**~~ — fixed 2026-09-04
-   (DRIFT-05). **New #1:** the workflows Bola publishes can't be listed by the staff and
-   supervisors who must route into them (DRIFT-14, a seed fix).
+   (DRIFT-05). **New #1:** on a freshly seeded tenant, the workflows Bola publishes can't be
+   listed by the staff and supervisors who must route into them (DRIFT-14, a seed fix; the
+   live tenant's roles hold the grant, re-tested 2026-10-16).
 2. ✅ ~~**They cannot grant cabinet access**~~ — the Access card on `/admin/cabinets` grants
    and revokes. Grants are still not checked on document reads (doc 03 Phase 4).
 3. ✅ ~~**The role matrix editor writes to localStorage**~~ — `/admin/roles` is live on
@@ -347,7 +367,9 @@ once the Access card shipped.
 ### Identity and rights
 
 **29 grants, and the scopes are the important part** *(re-counted 2026-10-15 from
-`prisma/seed-system.ts`; the previous 14-grant list predates the 2026-09-16 RBAC refactor)*:
+`prisma/seed-system.ts`; the previous 14-grant list predates the 2026-09-16 RBAC refactor.
+Re-checked 2026-11-16 at `e033b58`: still 29; PR #70 narrowed cabinet and folder view to
+`department`)*:
 
 ```
 document:          view, search, download, export, print (department) · create (own)
@@ -356,14 +378,15 @@ document_lock:     create, delete (own)
 document_metadata: view (department)
 document_comment / document_signature: view (department) · create (own)
 document_access_request: create
-cabinet:view · folder:view · folder:create/edit (own) · department:view
+cabinet:view, folder:view (department) · folder:create/edit (own) · department:view
 workflow_instance: view, create, route (own)
 task:              view, action (own)
 delegation:        view, create, end (own)
 ```
 
 Not granted: `document:edit`, `document_version:restore`, and **`workflow:view`** — the
-last is why the routing picker can't list workflows for staff (DRIFT-14).
+last is why the routing picker couldn't list workflows for a freshly seeded staff user
+(DRIFT-14). *(The live tenant's role does hold `workflow:view:global`, re-tested 2026-10-16.)*
 
 `department` scope resolves in SQL to `where.cabinet.departmentId = user.departmentId`.
 `own` resolves to `where.createdBy = user.id`.
@@ -378,12 +401,12 @@ last is why the routing picker can't list workflows for staff (DRIFT-14).
 | # | Step | Screen | Status |
 |---|---|---|---|
 | 1 | Accept the emailed invitation and set a password, then log in | `/set-password` → `/` | ✅ *(was "Log in with the password the admin gave them"; invitations since 2026-09-18)* |
-| 2 | Land on the Staff Dashboard | `/staff` | ✅ tasks, workflow tiles and notifications from the API *(corrected 2026-10-12: notifications were listed ⛔ 404)* |
-| 3 | Browse the cabinets they can see | `/staff/cabinets` | ✅ — and, in a cabinet delegated to them, manage folders, move documents, the metadata schema and access grants (added 2026-10-06, ✅ tested by the user 2026-10-08; each action needs the role permission **and** the cabinet level — see doc 05) |
+| 2 | Land on the Staff Dashboard | `/staff` | ✅ workflow tiles, quick access and their tasks (search and filters since 2026-11-20) from the API; since 2026-11-20 each tile opens its list on `/staff/workflows`, and the notifications and performance cards are gone (bell and `/staff/performance` instead) *(corrected 2026-10-12: notifications were listed ⛔ 404)* |
+| 3 | Browse the cabinets they can see | `/staff/cabinets` | ✅ — and, in a cabinet delegated to them, manage folders, move documents, the metadata schema and access grants (added 2026-10-06, ✅ tested by the user 2026-10-08), and since 2026-11-04 a folder's own grants via **Permissions** when they hold folder `edit` (✅ verified live; each action needs the role permission **and** the cabinet level — see doc 05) |
 | 4 | Upload their first document | `/upload` | ✅ |
 | 5 | Watch it appear in the cabinet | `/staff/cabinets` | ✅ |
 | 6 | Open it and check the details | `/doc/[id]` | ✅ |
-| 7 | Route it for approval | `/doc/[id]` or `/search` | ✅ DRIFT-09 resolved; several documents per workflow confirmed in testing 2026-10-08. ⚠️ Since `3014b89` they can't see the workflow afterwards unless they hold one of its tasks (DRIFT-22). 🔴 **Unresolved conflict (2026-10-15):** the seed grants staff no `workflow:view`, which `GET /workflows` requires (DRIFT-14), so a seeded staff user should see "No published workflows". Either the 2026-10-08 test ran as an admin or the live database's grants differ from the seed. Re-test as `tjoel+staff_finance@…` |
+| 7 | Route it for approval | `/doc/[id]` or `/search` | ✅ DRIFT-09 resolved; several documents per workflow confirmed in testing 2026-10-08. ⚠️ Since `3014b89` they can't see the workflow afterwards unless they hold one of its tasks (DRIFT-22). ✅ **Conflict settled 2026-10-16:** the live database differs from the seed — `tjoel+staff_finance` holds `workflow:view:global` and gets 200 from `GET /workflows`, so the 2026-10-08 test stands. A freshly seeded staff user would still be blocked (DRIFT-14, 🟠 seed gap). ~~**Unresolved conflict (2026-10-15):** the seed grants staff no `workflow:view`, which `GET /workflows` requires (DRIFT-14), so a seeded staff user should see "No published workflows". Either the 2026-10-08 test ran as an admin or the live database's grants differ from the seed. Re-test as `tjoel+staff_finance@…`~~ |
 | 8 | Check their task queue | `/staff/tasks` | ✅ |
 | 9 | Read circulars | `/circulars` | ✅ `GET /circulars/inbox` — wired 2026-10-05 *(confirmed by the product owner’s testing, 2026-10-09)* |
 | 10 | Check notifications | `/notifications` | 🟨 real API (list, mark read, delivery preferences); not clicked through end to end *(corrected 2026-10-12)* |
@@ -393,7 +416,7 @@ last is why the routing picker can't list workflows for staff (DRIFT-14).
 | Habit | Status | Note |
 |---|---|---|
 | File 20–30 documents a day | ✅ | The core loop works well |
-| Search for a document by content | ✅ | `/search` confirmed by the product owner 2026-10-09. *(Was "returns nothing"; the OCR claim was retracted, DRIFT-06)* DOCX/XLSX have no extractable body text, so they're found by **title and metadata** only — indexed at create since edms-backend PR #51 (live 2026-10-14) instead of waiting for OCR. Since 2026-10-14 the facets also apply alongside typed text (D6) |
+| Search for a document by content | ✅ | `/search` confirmed by the product owner 2026-10-09. *(Was "returns nothing"; the OCR claim was retracted, DRIFT-06)* DOCX/XLSX uploaded before 2026-10-21 (no longer accepted) have no extractable body text, so they're found by **title and metadata** only — indexed at create since edms-backend PR #51 (live 2026-10-14) instead of waiting for OCR. Since 2026-10-14 the facets also apply alongside typed text (D6) |
 | Browse to a document instead | ✅ | This becomes the workaround, and it works |
 | Check out before editing | ✅ | Lock prevents concurrent edits, returns 409 |
 | Upload a revised version | ✅ | Auto-increments the version number |
@@ -406,9 +429,9 @@ last is why the routing picker can't list workflows for staff (DRIFT-14).
 ```
 morning   → /staff        check dashboard   ✅ the bell shows new assignments
           → /staff/tasks  work the queue    ✅
-during    → /upload       file arrivals     ✅  (≤100 MB; PDF, DOCX, XLSX, TIFF, JPEG, PNG)
+during    → /upload       file arrivals     ✅  (PDF ≤100 MB, JPEG/PNG ≤10 MB)
           → /doc/[id]     add context       ✅ comment on the workflow action (DRIFT-08)
-          → route         send for approval 🔴 DRIFT-14 — see Day one step 7
+          → route         send for approval ✅ live · 🟠 fresh seed (DRIFT-14)
           → /search       find something    ✅ confirmed 2026-10-09
 end       → /staff/tasks  clear the queue   ✅
 ```
@@ -425,10 +448,11 @@ end       → /staff/tasks  clear the queue   ✅
 | Restore an old version | ❌ | The UI exists (`DocumentVersionsPanel` → Restore), but `document_version:restore` is granted to supervisors and admins, not staff. *(Was ⛔ "Backend works, no UI".)* |
 | Search by content | ✅ | Confirmed 2026-10-09; indexed at create since PR #51. *(Was ⛔ "Index never built".)* |
 | Comment | ✅ | On workflow actions (DRIFT-08). *(Was ⛔ 404.)* |
-| Route to a workflow | 🔴 | 404 fixed (DRIFT-09), but the picker needs `workflow:view` (DRIFT-14) |
+| Route to a workflow | ✅ | 404 fixed (DRIFT-09). The picker needs `workflow:view`: the live tenant's staff role holds it (re-tested 2026-10-16); the seed doesn't grant it, so a freshly seeded tenant would block this (DRIFT-14) |
 | Act on assigned tasks | ✅ | |
 | Delete a document | ❌ | Not granted — correct |
 | Publish a workflow definition | ❌ | Correct — `workflow:publish` is admin-only. *(Was "⚠️ YES … no authorization on the endpoint" — DRIFT-05, fixed 2026-09-04.)* |
+| Two-step sign-in | ✅ | *(2026-11-13, verified live)* Set up at sign-in once an admin requires it: an authenticator app (scan a QR code, confirm a code) or email codes, then save 10 recovery codes. Sign-in then asks for the code. Account menu → **Security** shows the status; changing method or losing both device and codes needs an admin reset |
 
 ### Where it breaks, ranked
 
@@ -443,8 +467,8 @@ end       → /staff/tasks  clear the queue   ✅
    accepted
 6. ~~⚠️ **No forced password change** on first login~~ — users set their own password from
    the invitation
-7. 🔴 **Routing may be blocked by DRIFT-14** — see Day one step 7 for the conflict to
-   resolve
+7. 🟠 **Routing works on the live tenant, but not on a freshly seeded one** (DRIFT-14) —
+   see Day one step 7. *(Was "may be blocked"; settled 2026-10-16.)*
 
 ---
 
@@ -452,7 +476,7 @@ end       → /staff/tasks  clear the queue   ✅
 
 > **Persona:** David · operations team lead · 6–12 direct reports
 > **Landing page:** `/supervisor` · **Sidebar:** Supervisor Console
-> **Overall status:** 🟨 **Approval works well; oversight is half-real**
+> **Overall status:** ✅ **Every supervisor page is live** *(2026-11-16; was 🟨 "oversight is half-real" until the mock Exceptions page and the no-op audit hook went that day)*
 
 ### Identity and rights
 
@@ -469,35 +493,37 @@ plus two memberships")*. Three grants worth naming:
 ~~The two task constants — not the permission table — are what actually make supervision
 work.~~ Since the 2026-09-16 RBAC refactor the permission table *is* what makes supervision
 work. Supervisors also hold `workflow_instance:close`, `document_version:restore` and
-circular `create`/`publish`/`withdraw` — but **not `workflow:view`** (DRIFT-14).
+circular `create`/`publish`/`withdraw` — but **not `workflow:view`** in the seed (DRIFT-14). *(The live tenant's role does hold `workflow:view:global`, re-tested 2026-10-16.)*
 
 ### Day one
 
 | # | Step | Screen | Status |
 |---|---|---|---|
-| 1 | Log in, land on Team Overview | `/supervisor` | 🟨 all data from the API; Hybrid only because its audit hook is a no-op (doc 05) |
+| 1 | Log in, land on Team Overview | `/supervisor` | ✅ all data from the API. **Rebuilt 2026-11-23, loaded live:** what's waiting on the supervisor (approvals, their overdue tasks, access requests, each opening its list), team health from `bottlenecks-ageing` and the on-time trend, and the oldest open items with who holds them. *(Was upload-count tiles and a member matrix that disagreed with Bottlenecks; BE-33.)* |
 | 2 | Open the approvals queue | `/supervisor/approvals` | ✅ |
 | 3 | Open a document, review | `/doc/[id]` | ✅ download via signed `fileUrl`, gated and audited; comments go on the workflow action. *(Was "⛔ no download, ⛔ comments 404".)* |
 | 4 | Approve with a note | `POST /tasks/:id/action` | ✅ |
 | 5 | Check what's ageing | `/supervisor/bottlenecks` | ✅ server-side `GET /workflow-instances/bottlenecks-ageing`, including the breach count. *(Was 🟨 "Overdue is always 0 (DRIFT-13); ignores `SlaBreach`" — DRIFT-13 resolved 2026-09-21.)* |
 | 6 | Check team workload | `/supervisor/workload` | ✅ `GET /tasks/workload` (`useTaskWorkload`). *(Was 🟨 "walks all pages client-side".)* |
 | 7 | Reassign an overloaded person's task | `PATCH /tasks/:id/reassign` | ✅ |
-| 8 | Review exceptions | `/supervisor/exceptions` | 🟥 inline fixture rows (doc 05) |
+| 8 | ~~Review exceptions~~ | ~~`/supervisor/exceptions`~~ | Removed 2026-11-16 (product decision): the page showed invented rows. Supervisors can't see audit findings; their SLA breaches are in step 5 |
 | 9 | Review team performance | `/supervisor/performance` | ✅ real since 2026-10-13: on-time %, closures and turnaround per member over 30 days, from SLA outcomes and the team's tasks |
 
 ### First week
 
 | Task | Status | Note |
 |---|---|---|
-| Clear the approvals queue daily | ✅ | Prioritised by urgency then due date — genuinely good |
+| Clear the approvals queue daily | ✅ | Nearest deadline first (`GET /tasks/approvals?sort=dueAt`, 2026-10-20); there is no urgency order. *Corrected 2026-10-20: said "prioritised by urgency then due date"; the queue was actually oldest first* |
 | Approve / reject / request changes | ✅ | On the workflow page (`/workflow-instances/[id]`, 2026-10-02). Request changes asks which of the task's documents need changes — DRIFT-18 fixed. All three *(confirmed by the product owner’s testing, 2026-10-09)* |
 | Release a team member's overdue checkout | 🟨 | Notified via `checkout.overdue` when a same-department holder misses `expectedReturnAt`; "Force check in" on `/doc/[id]` if they hold `document_lock:delete` at department scope for that cabinet's department (2026-10-02, not yet verified e2e) |
 | Follow a notification to its item | 🟨 | Task and workflow links (`/tasks/:id`, `/workflow-instances/:id`) open the workflow page; `/documents/:id` opens the document page (DRIFT-17); previously 404'd |
-| Spot ageing work | ✅ | `/supervisor/bottlenecks` reads server-side ageing and breach counts; the staff dashboard reads `GET /sla/breaches`. *(Was 🟨: "breach count is permanently zero … `effStatus()` …" — `effStatus()` was deleted 2026-09-21, DRIFT-13.)* |
+| Spot ageing work | ✅ | `/supervisor/bottlenecks` reads server-side ageing and breach counts; `/staff/performance` reads `GET /sla/breaches`; the staff dashboard's Overdue tile counts overdue tasks since 2026-11-20. *(Was 🟨: "breach count is permanently zero … `effStatus()` …" — `effStatus()` was deleted 2026-09-21, DRIFT-13.)* |
 | Rebalance workload | ✅ | |
-| Delegate while on leave | 🟨 | `/delegations` (create, list, end) since 2026-09-04; not re-verified end to end. *(Was ⛔ "No UI".)* |
+| Delegate while on leave | ✅ | `/delegations` (create, list, end) since 2026-09-04; confirmed by the product owner's testing, 2026-11-16. *(Was ⛔ "No UI", then 🟨 not re-verified.)* |
 | Get warned before a breach | 🟨 | `sla.breach` is sent to the supervisor role, `sla.warning` to the assignee (DRIFT-10); not clicked through. *(Was ⛔ "tells nobody".)* |
 | Export team stats | ✅ | `exportCsv` |
+| Index a batch of scanned invoices | ✅ | *(2026-11-10, ticket 08, verified live as `supervisor_finance`)* Select them on `/search` → **Index selected** → `/search/mass-index`: one table per cabinet, "Apply" fills a column, **Save all** sends `PUT /documents/metadata/batch`. Needs `document_metadata:edit` (seeded at department scope) and Edit on the cabinet |
+| Two-step sign-in | ✅ | *(2026-11-13, verified live)* Set up at sign-in once an admin requires it: an authenticator app (scan a QR code, confirm a code) or email codes, then save 10 recovery codes. Sign-in then asks for the code. Account menu → **Security** shows the status; changing method or losing both device and codes needs an admin reset |
 
 ### Steady state
 
@@ -536,9 +562,10 @@ being the approval bottleneck, this is the most consequential missing screen in 
 5. ~~🟨 **Workload view walks up to 50 pages**~~ — reads `GET /tasks/workload`
 6. ~~⛔ **No document download**~~ — signed `fileUrl`, gated and audited (2026-10-08)
 7. ✅ ~~**`/supervisor/performance` has no data source**~~ — real since 2026-10-13
-8. 🔴 **Cannot list workflow definitions** (DRIFT-14), so a supervisor can't route a
-   document either
-9. 🟥 **`/supervisor/exceptions` is fixture data**
+8. 🟠 **Can't list workflow definitions on a freshly seeded tenant** (DRIFT-14), so a
+   supervisor there can't route a document either. The live tenant's supervisors can
+   (re-tested 2026-10-16)
+9. ~~🟥 **`/supervisor/exceptions` is fixture data**~~ — page removed 2026-11-16
 
 ---
 
@@ -546,26 +573,35 @@ being the approval bottleneck, this is the most consequential missing screen in 
 
 > **Persona:** Eniola · executive, divisional or C-suite
 > **Landing page:** `/management` · **Sidebar:** Management Portal
-> **Overall status:** ✅ **Server-aggregated since 2026-09-21** (DRIFT-07) — findings and the compliance chart are still `SEED` *(was 🟨 "Works today, will not scale")*
+> **Overall status:** ✅ **Server-aggregated since 2026-09-21** (DRIFT-07) — no `SEED` left: the compliance overview reads audit findings since 2026-11-13 *(was 🟨 "Works today, will not scale")*
 
 ### Identity and rights
 
-**27 grants — 21 `global`, 6 `own`** *(re-counted 2026-10-15; this said "10 grants, all
-`global`, all read-only", the pre-2026-09-16 seed)*:
+**29 grants — 23 `global`, 6 `own`** *(re-counted 2026-10-29: +`control_exception`
+view/respond; 27 on 2026-10-15, "10 grants, all `global`, all read-only" before
+2026-09-16)*:
 
 ```
 read (global):  document view/search/view_confidential/download/export/print,
                 document_version, document_metadata, document_comment,
                 document_signature, cabinet, folder, department, user,
-                workflow_instance, task, delegation, circular
+                workflow_instance, task, delegation, circular, control_exception
 write:          workflow_instance create/route (own) · task action (own)
                 delegation create/end (own) · document_access_request create
                 circular create (own), publish, withdraw (global)
+                control_exception respond (global): acknowledge, resolve
 ```
 
+Management is who the internal control unit reports to: reported audit findings
+(`control-exceptions` in the API) notify every active management user. The sidebar's
+Audit Findings item (Findings until 2026-10-29, then Control Exceptions until 2026-11-13) lists them, and the detail page offers
+Acknowledge and Resolve. 🟨 Verified against mocked responses only: the live tenant isn't
+seeded with the grants (doc 01, Internal control).
+
 Management cannot create or edit documents, users or configuration. It **can** act on tasks
-assigned to it, route its own documents, delegate, and publish circulars. It holds **no
-`workflow:view`**, so it can't list definitions to route into (DRIFT-14).
+assigned to it, route its own documents, delegate, and publish circulars. The seed grants it **no
+`workflow:view`**, so on a freshly seeded tenant it can't list definitions to route into
+(DRIFT-14). *(The live tenant's role does hold `workflow:view:global`, re-tested 2026-10-16.)*
 
 > ✅ ~~**The frontend disagrees.** `usePermissions.ts` grants `management` the actions
 > `view, approve, reject, route` on documents.~~ Fixed 2026-09-10 (DRIFT-04): the role
@@ -578,9 +614,9 @@ assigned to it, route its own documents, delegate, and publish circulars. It hol
 | 1 | Log in, land on Organization Overview | `/management` | ✅ server-aggregated (DRIFT-07) |
 | 2 | Compare departments | `/management/departments` | ✅ same |
 | 3 | Review trends | `/management/trends` | ✅ same |
-| 4 | Check compliance posture | `/management/compliance` | 🟨 partly `SEED`; the sensitive-activity panel needs `audit:view`, which `management` doesn't hold, so it says so (2026-10-13) |
+| 4 | Check the compliance overview | `/management/compliance` | ✅ API-only since 2026-11-13 (confirmed by the product owner's testing, 2026-11-13): audit findings by status, latest findings, and recent sensitive activity (that panel needs `audit:view`, which `management` doesn't hold, so it says so). The sidebar item now shows with `control_exception:view` too |
 | 5 | Review performance | `/management/performance` | ✅ `useTaskStats`, server-aggregated (85 lines) |
-| 6 | Review findings | `/management/findings` | 🟥 re-export of `/auditor/findings` |
+| 6 | Review control exceptions reported to them; acknowledge and resolve | `/control-exceptions` (`/management/findings` redirects) | ✅ live 2026-11-12 (acknowledge and resolve as `management_ops`). Was 🟥, a re-export of the fixture `/auditor/findings` |
 | 7 | Export a report | `/management/reports` | ✅ CSV *(confirmed by the product owner’s testing, 2026-10-09)* |
 
 ### First week
@@ -594,6 +630,7 @@ assigned to it, route its own documents, delegate, and publish circulars. It hol
 | "Show me open audit findings" | 🟥 Re-exports the auditor's findings screen, which runs on `SEED.findings`. **No `Finding` model exists.** |
 | "Export this for the board" | ✅ CSV |
 | "Email me this weekly" | ⛔ No report scheduling. A mail transport exists now (`src/config/mailer.ts`) |
+| "Can I protect my account with my phone?" | ✅ *(2026-11-10, tickets 09–10)* Yes, once an admin requires two-step sign-in for them (since 2026-11-13): it's set up at the next sign-in. Account menu → **Security** shows the status |
 
 ### ~~The scaling problem, quantified~~ — resolved 2026-09-21 (DRIFT-07)
 
@@ -630,7 +667,8 @@ existed by 2026-09-04 evening.
 3. ~~⛔ **SLA compliance ignores the real breach data**~~ — server-side now; all-time only
 4. ~~⛔ **Frontend promises approve/reject rights**~~ — resolved (DRIFT-04)
 5. ⛔ **No scheduled or emailed reports**
-6. 🔴 **Cannot list workflow definitions** (DRIFT-14)
+6. 🟠 **Can't list workflow definitions on a freshly seeded tenant** (DRIFT-14); the live
+   tenant's management role can (re-tested 2026-10-16)
 
 ---
 
@@ -648,25 +686,33 @@ existed by 2026-09-04 evening.
 
 ### Identity and rights
 
-**26 grants — 21 `global`, 5 `own`** *(re-counted 2026-10-15; this said "10 grants, all
-`global`, all read-only" with `workflow:view:global`)*:
+**31 grants — 26 `global`, 5 `own`** *(re-counted 2026-11-09: +`document:download_original`
+from PR #67, on live since 2026-11-11; 30 on 2026-10-29 after +`control_exception`
+view/create/edit/report; 26 on 2026-10-15, "10 grants, all `global`, all read-only" with
+`workflow:view:global` before)*:
 
 ```
 read (global):  document view/search/view_confidential/download/export/print,
                 document_version, document_metadata, document_comment,
                 document_signature, cabinet, cabinet_access, folder,
-                department, workflow_instance, task, delegation, circular
+                department, workflow_instance, task, delegation, circular,
+                control_exception, document download_original (PR #67)
 audit:          view, export (global)
 write:          workflow_instance create/route (own) · task action (own)
                 delegation create/end (own) · document_access_request create
+                control_exception create, edit, report (global)
 ```
+
+The auditor is the internal control unit: it raises audit findings and reports them to
+management, from the Audit Findings item (Findings until 2026-10-29, then Control Exceptions
+until 2026-11-13). ✅ Walked through on live 2026-11-12.
 
 `document:view_confidential:global` lets them read `confidential`-tier documents (a
 permission since `edms-backend` `0dab81a`; it was a role list before). They cannot change
 documents, cabinets, users or configuration. ~~**Deliberately cannot mutate anything**~~ —
 no longer strictly true: the seed lets the auditor route their own documents, act on tasks
 assigned to them, and delegate. Worth confirming with the product owner that this is
-intended for an independent role. No `workflow:view` (DRIFT-14).
+intended for an independent role. No `workflow:view` in the seed (DRIFT-14). *(The live tenant's role does hold `workflow:view:global`, re-tested 2026-10-16.)*
 
 One of these grants now has a real screen behind it, and one still doesn't:
 - `audit:view:global` → `GET /audit` **exists and works**, and `/auditor/trail` reads it
@@ -677,25 +723,25 @@ One of these grants now has a real screen behind it, and one still doesn't:
 
 | # | Step | Screen | Status |
 |---|---|---|---|
-| 1 | Log in, land on Audit Dashboard | `/auditor` | 🟥 `SEED.findings`, `SEED.audit` |
+| 1 | Log in, land on the Audit dashboard | `/auditor` | ✅ real data since 2026-11-13 (findings to report, sensitive activity, sampling shortcuts); confirmed by the product owner's testing, 2026-11-13 |
 | 2 | Open the audit trail | `/auditor/trail` | ✅ migrated 2026-09-18 — real trail (`GET /audit`), paginated, actor/action/date filters, CSV export |
 | 3 | Sample documents | `/staff/cabinets` | ✅ real (shared with staff) |
 | 4 | Search for evidence | `/search` | ✅ index built on backend; page rebuilt 2026-09-30 *(confirmed by the product owner’s testing, 2026-10-09)* |
-| 5 | Raise a finding | `/auditor/findings` | 🟥 367 lines on `SEED.findings` |
-| 6 | Review compliance posture | `/auditor/compliance` | 🟥 re-export of `/management/compliance` |
+| 5 | Raise an audit finding, then report it to management | `/control-exceptions/new` (a page), then the exception's page | ✅ live 2026-11-12 (raise, edit, report as `tjoel+auditor`). Was "Raise a finding" on the 🟥 fixture `/auditor/findings`, which now redirects |
+| 6 | Review the compliance overview | `/auditor/compliance` | ✅ re-export of `/management/compliance`, all API since 2026-11-13; confirmed by the product owner's testing, 2026-11-13 |
 
 ### First week — what they would try to do
 
 | Task | Reality |
 |---|---|
 | "Show me everything Chika did last month" | ✅ `/auditor/trail` migrated 2026-09-18 — `actorId`/`action`/`from` filters against the real trail |
-| "Who viewed this confidential contract?" | ✅ confirmed live 2026-09-18 — `document.viewed` is a real, auto-emitted action (seen in a live 78-entry sample); `/auditor/trail`'s action filter surfaces it, though there's no per-document "who viewed this one" view yet, only actor/action/date |
+| "Who viewed this confidential contract?" | ✅ confirmed live 2026-09-18 — `document.viewed` is a real, auto-emitted action (seen in a live 78-entry sample); `/auditor/trail`'s action filter surfaces it. **2026-11-10 (ticket 07, verified live):** the document page's **Viewing time** card answers it per document: each viewer, sessions, total time and last viewed, with a date range and CSV (`GET /document-views/report`, `audit:view`). Time is recorded from 10 Nov 2026 (ticket 06) |
 | "Who downloaded it?" | ✅ `document.downloaded` is written by `documents.router.ts` (download gated and audited since 2026-10-08); filter by action on `/auditor/trail`. *(Was ⛔ "no download endpoint to log".)* |
 | "Prove the trail hasn't been altered" | ✅ `GET /audit/verify` exists and works, confirmed live; `/admin/audit`'s "Verify integrity" button calls it. Not yet surfaced on `/auditor/trail` itself. |
 | "Who can see the Contracts cabinet?" | ⛔ `cabinet_access:view` granted and `GET /cabinets/:id/access` exists; no auditor screen calls it. |
 | "Track this finding to closure" | 🟥 No `Finding` model in Prisma. Everything is lost on cache clear. |
-| "Verify separation of duties" | ⛔ No SoD logic exists in either codebase. |
 | "Export evidence for the regulator" | ✅ `/auditor/trail` exports the real trail as CSV (`GET /audit/export`). Findings would still export fixture data. *(Was ⛔ "Would export fixture data".)* |
+| "Who turned off two-step sign-in?" | ✅ *(2026-11-10, seen live)* Turning it on, off and admin resets are audited (`user.mfa_enabled`, `user.mfa_disabled`, `user.mfa_reset`; since 2026-11-13 also `user.mfa_required` and `user.mfa_requirement_removed`, filterable on the trail), and a code sign-in is `user.login` with `step: 'mfa'`. Since 2026-11-11 (ticket 15) the trail filters and labels them, method switching and email codes included. Their own two-step sign-in is under account menu → **Security** |
 
 ### The gap between design and reality (historical — see correction above)
 
@@ -732,9 +778,10 @@ this role's own screens reading it — a frontend migration, not a backend build
    backend exists).
 2. 🔴 **No `Finding` model** — 367 lines of UI over localStorage
 3. ✅ ~~No `/audit` endpoint despite the permission being granted~~ — **exists now**
-4. 🟥 **`/auditor/compliance` re-exports the management page** — partly `SEED`-backed
+4. ✅ ~~**`/auditor/compliance` re-exports the management page** — partly `SEED`~~ — all API since 2026-11-13 and confirmed working; it still shares management's view
 5. ~~⛔ **Search is empty**~~ — search works (confirmed 2026-10-09; indexed at create since PR #51)
-6. ⛔ **No SoD enforcement** despite it being claimed in the older docs
+6. ~~⛔ **No SoD enforcement** despite it being claimed in the older docs~~ — SoD and
+   redaction dropped from scope (PM, 2026-10-21)
 
 ---
 
@@ -742,7 +789,9 @@ this role's own screens reading it — a frontend migration, not a backend build
 
 Each handoff is a seam where work or data crosses a role boundary, which is why
 role-by-role testing misses them. **Re-checked 2026-10-15:** H6 and H7 work, H2, H3 and H5
-are partial, H1 is mock, and **H4 is blocked again by DRIFT-14** for the roles that route.
+are partial, H1 is mock, and ~~**H4 is blocked again by DRIFT-14** for the roles that route~~ *(2026-10-16: H4
+works on the live tenant, whose roles hold `workflow:view`; a freshly seeded tenant would
+block it)*.
 *(Was: "Four of seven are broken or partly broken".)*
 
 ---
@@ -797,19 +846,20 @@ upload since 2026-10-09), cabinet access grants, and workflow definitions — au
 since DRIFT-05.
 
 **Broken:**
-- ~~⛔ **Metadata fields have no UI**~~ — the Metadata schema card and the upload form
+- ~~⛔ **Metadata fields have no UI**~~ — the Document fields card and the upload form
   both use them
 - ~~⛔ **Cabinet access grants have no UI**~~ — the Access card grants them; still not
   checked on document reads (doc 03 Phase 4)
 - ~~⛔ **Workflow definitions have no authorization**~~ — fixed 2026-09-04 (DRIFT-05)
-- 🔴 **Published definitions can't be listed by the roles that route** (DRIFT-14) — the
-  structure reaches staff and supervisors, the process doesn't
+- 🟠 **On a freshly seeded tenant, published definitions can't be listed by the roles that
+  route** (DRIFT-14) — the structure reaches staff and supervisors, the process doesn't. The
+  live tenant's roles hold the grant (re-tested 2026-10-16)
 - 🟥 **Retention policy is mock** → nothing ever expires
 - ⚠️ **`folderId` isn't validated against `cabinetId`** → the folder tree can cross cabinets
 
 ---
 
-### H4 · Staff → Supervisor (routing for approval) · 🔴 **Blocked for non-admins (DRIFT-14)** *(the 404 was fixed 2026-09-04)*
+### H4 · Staff → Supervisor (routing for approval) · ✅ **Works on the live tenant** · 🟠 **a freshly seeded tenant blocks non-admins (DRIFT-14)** *(the 404 was fixed 2026-09-04; re-tested 2026-10-16)*
 
 **What passes:** a filed document enters a workflow; a task appears in the supervisor's
 queue with a deadline.
@@ -847,7 +897,8 @@ of one wrong URL. It was the highest impact-to-effort fix in either codebase.
    2026-10-15:* the constant is gone; `GET /workflows` needs `workflow:view`, which the seed
    grants only to the two admin roles. The fix is four seed rows (doc 03, fix 3b). See also
    the unresolved conflict with the 2026-10-08 routing test, noted in the staff Day one
-   table.
+   table. *Settled 2026-10-16:* the live tenant's roles hold `workflow:view:global`, so this
+   handoff works there; only a freshly seeded tenant is blocked.
 
 ~~**Still missing:** a workflow picker on `/doc/[id]`.~~ The shared picker is on
 `/staff/cabinets`, `/doc/[id]`, `/upload` and `/search`.
@@ -960,17 +1011,18 @@ acted yet.
 | Folders | `client_admin` | Documents pile into a flat cabinet |
 | Metadata fields | `client_admin` or a cabinet's delegated manager | Documents captured with title and type only |
 | Cabinet access grants | `client_admin` or a cabinet's delegated manager | Non-admins see only org-wide and own-department cabinets (⚠️ document reads don't check grants) |
-| Readable workflow definitions | the RBAC seed (`workflow:view`) | Staff and supervisors can't route — today's state (DRIFT-14) |
+| Readable workflow definitions | the RBAC seed (`workflow:view`) | Staff and supervisors can't route — a freshly seeded tenant's state (DRIFT-14); the live tenant's roles hold the grant (re-tested 2026-10-16) |
 | Published workflows | `client_admin` | Staff cannot route; supervisors get no tasks |
 | Filed documents | `staff` | Supervisors have nothing to approve; management has nothing to report |
 | Approval decisions | `supervisor` | Documents never close; management sees permanent backlog |
 | Task activity | `staff` + `supervisor` | Management dashboards are empty |
 | Audit entries | ✅ backend, auto-written | Real, and `/auditor/trail` reads them (H7) |
-| Findings | `internal_auditor` (🟥 mock) | `/management/findings` just re-exports the auditor's screen, so both roles see the same `SEED` fixtures |
+| Control exceptions *(were Findings)* | `internal_auditor` (✅ live 2026-11-12) | Management has nothing to acknowledge or resolve. Both roles share `/control-exceptions`; the old Findings pages redirect there (2026-10-29) |
 
 **Read the table bottom-up and the shape of the product becomes clear:** the operational
-layer (staff → supervisor → management) is wired, apart from DRIFT-14. The governance layer
-is half wired: the audit trail is real, and findings, retention and SoD are not.
+layer (staff → supervisor → management) is wired (DRIFT-14 only affects a freshly seeded tenant — re-tested 2026-10-16). The governance layer
+is half wired: the audit trail is real, and findings and retention are not (SoD was
+dropped from scope 2026-10-21).
 *(Was: "the governance layer … is not wired at all" — re-checked 2026-10-15.)*
 
 ---

@@ -7,7 +7,7 @@ import { useCircularInboxSummary } from '@/apis/hooks/useCirculars';
 import { getBrandPreset } from '@/lib/brand';
 
 export const useNavigation = () => {
-  const { currentUser, findings } = useStore();
+  const { currentUser } = useStore();
   const { hasPermission, scopeFor, portal } = usePermissions();
   const activeBrand = getBrandPreset();
   // Reused for "home"/resource-less items below so they can never drift out of sync
@@ -59,6 +59,22 @@ export const useNavigation = () => {
     label: 'Access Requests',
     icon: 'key',
     anyPermissions: ['document_access_request:view'],
+  };
+
+  // IP and country rules: `access_rule:*` is seeded for client_admin and schulltech_admin.
+  const accessRulesItem = {
+    route: '/admin/access-rules',
+    label: 'IP & Country Rules',
+    icon: 'shield',
+    anyPermissions: ['access_rule:view'],
+  };
+
+  // Auditor and management act on control exceptions; client_admin reads the register.
+  const controlExceptionsItem = {
+    route: '/control-exceptions',
+    label: 'Audit Findings',
+    icon: 'finding',
+    anyPermissions: ['control_exception:view'],
   };
 
   const NAV: Record<string, any> = {
@@ -220,17 +236,6 @@ export const useNavigation = () => {
               // latter two refuse anything below department scope.
               anyPermissions: [{ resource: 'task', action: 'view', minScope: 'department' }],
             },
-            {
-              route: '/supervisor/exceptions',
-              label: 'Exceptions',
-              icon: 'alert',
-              // Still a dummy page (local mock state, not wired to a real backend
-              // list — the one real thing it does, "Acknowledge", just writes an
-              // audit log entry), so there's no real resource to gate on yet.
-              // Treated like admin's Policies/Branding/Circulars: gated on the
-              // portal's own entry signal rather than a specific resource.
-              anyPermissions: entryPerms,
-            },
           ],
         },
         {
@@ -291,9 +296,9 @@ export const useNavigation = () => {
           items: [
             {
               route: '/management/compliance',
-              label: 'Compliance Posture',
+              label: 'Compliance Overview',
               icon: 'shield',
-              anyPermissions: ['audit:view'],
+              anyPermissions: ['audit:view', 'control_exception:view'],
             },
             {
               route: '/management/performance',
@@ -301,12 +306,7 @@ export const useNavigation = () => {
               icon: 'gauge',
               anyPermissions: ['task:view', 'workflow_instance:view'],
             },
-            {
-              route: '/management/findings',
-              label: 'Findings',
-              icon: 'finding',
-              anyPermissions: ['audit:view'],
-            },
+            controlExceptionsItem,
             accessRequestsItem,
           ],
         },
@@ -398,9 +398,8 @@ export const useNavigation = () => {
         {
           label: 'Configuration',
           items: [
-            // No "Cabinets" item here: an administrator works on cabinets through
-            // Cabinet Designer. Folder structure and document moves live on the
-            // Cabinets page for the staff a cabinet is delegated to.
+            // Cabinet Designer manages every cabinet; the "Cabinet" item under
+            // Documents browses only the admin's own department's cabinets.
             {
               route: '/admin/cabinets',
               label: 'Cabinet Designer',
@@ -423,6 +422,13 @@ export const useNavigation = () => {
               // blast radius, unlike the usual single-record CRUD page, so this one
               // doesn't wait for the general follow-up either.
               anyPermissions: ['workflow:edit'],
+            },
+            {
+              route: '/admin/user-groups',
+              label: 'User Groups',
+              icon: 'users',
+              // Managing groups needs `workflow:create`, the same key their routes check.
+              anyPermissions: ['workflow:create'],
             },
             {
               route: '/admin/workflows/instances',
@@ -454,6 +460,17 @@ export const useNavigation = () => {
           ],
         },
         {
+          label: 'Documents',
+          items: [
+            {
+              route: '/staff/cabinets',
+              label: 'Cabinet',
+              icon: 'cabinet',
+              anyPermissions: ['cabinet:view'],
+            },
+          ],
+        },
+        {
           label: 'Communication',
           items: [
             {
@@ -481,7 +498,9 @@ export const useNavigation = () => {
               icon: 'list',
               anyPermissions: ['audit:view'],
             },
+            controlExceptionsItem,
             accessRequestsItem,
+            accessRulesItem,
           ],
         },
       ],
@@ -510,7 +529,10 @@ export const useNavigation = () => {
         },
         {
           label: 'Governance',
-          items: [{ route: '/platform/audit', label: 'Platform Audit', icon: 'list' }],
+          items: [
+            { route: '/platform/audit', label: 'Platform Audit', icon: 'list' },
+            accessRulesItem,
+          ],
         },
       ],
     },
@@ -548,21 +570,15 @@ export const useNavigation = () => {
         {
           label: 'Findings',
           items: [
-            {
-              route: '/auditor/findings',
-              label: 'Findings Tracker',
-              icon: 'finding',
-              badge: () => findings.filter((f) => f.status !== 'Closed').length,
-              anyPermissions: ['audit:view'],
-            },
+            controlExceptionsItem,
           ],
         },
         {
-          label: 'Posture',
+          label: 'Compliance',
           items: [
             {
               route: '/auditor/compliance',
-              label: 'Compliance Posture',
+              label: 'Compliance Overview',
               icon: 'shield',
               anyPermissions: ['audit:view'],
             },

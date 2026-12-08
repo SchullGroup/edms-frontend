@@ -44,6 +44,60 @@ export interface AuthUser {
    *  since PR #51). `null` means the user has no department. Read it with
    *  `useMyDepartmentId`. */
   departmentId?: string | null;
+  /** Two-step sign-in is on. Sent by `GET /auth/me` only, not by login (PR #67). */
+  mfaEnabled?: boolean;
+  /** An admin requires two-step sign-in (PR #71). `GET /auth/me` only. */
+  mfaRequired?: boolean;
+}
+
+/** `POST /auth/login` for an account with MFA on: no tokens until `/auth/mfa/verify`. */
+export interface MfaChallenge {
+  mfaRequired: true;
+  /** Valid for 5 minutes. */
+  mfaToken: string;
+  /** Missing on older accounts, which use the authenticator app (PR #69). */
+  mfaMethod?: MfaMethod;
+}
+
+/** `POST /auth/login` when MFA is required but not set up: set-up comes first (PR #71). */
+export interface MfaSetupChallenge {
+  mfaSetupRequired: true;
+  /** Valid for 10 minutes; for `/auth/mfa/setup/start` and `/setup/confirm`. */
+  mfaSetupToken: string;
+}
+
+/** `POST /auth/mfa/setup/start`: a key for the app, or an emailed or texted code. */
+export type MfaSetupStart =
+  | { method: 'authenticator'; secret: string; otpauthUri: string }
+  | { method: 'email' | 'sms'; challengeId: string; expiresAt: string };
+
+/** `sms` needs an admin-registered phone and an SMS provider (PR #72). */
+export type MfaMethod = 'authenticator' | 'email' | 'sms';
+
+/** `GET /auth/mfa/settings`. */
+export interface MfaSettings {
+  mfaEnabled: boolean;
+  /** An admin requires it; set-up happens at sign-in (PR #71). */
+  mfaRequired: boolean;
+  currentMethod: MfaMethod | null;
+  emailMasked: string;
+  phoneNumberMasked: string | null;
+  /** `email` is available only when the server can send codes. */
+  methodOptions: { method: MfaMethod; available: boolean }[];
+}
+
+/** What happened to the verification text after an admin saved a phone number (PR #72). */
+export type PhoneVerificationStatus =
+  | 'not_requested'
+  | 'requested'
+  | 'pending_account_activation'
+  | 'delivery_failed'
+  | 'removed';
+
+/** An email code that was sent; the code itself never comes back. */
+export interface MfaOtpChallenge {
+  challengeId: string;
+  expiresAt: string;
 }
 
 export interface User {
@@ -56,12 +110,21 @@ export interface User {
   /** First invitation email; null when an admin set the password. */
   invitedAt?: string | null;
   departmentId?: string | null;
+  /** Who they report to (edms-backend PR #62); routes "submitter's manager" stages. */
+  managerId?: string | null;
   roles?: { id: string; name: string; description?: string | null }[];
   /** What `GET /users` actually returns — the join rows, not a flat `roles` array. */
   userRoles?: { userId: string; roleId: string; role: Role }[];
   permissions?: PermissionType[];
   preferences?: Record<string, any> | null;
   lastLoginAt?: string | null;
+  /** Admin-set: they must set up two-step sign-in at their next sign-in (PR #71). */
+  mfaRequired?: boolean;
+  mfaEnabled?: boolean;
+  /** The method in use; null while MFA is off (PR #72). */
+  mfaMethod?: MfaMethod | null;
+  /** Admin-registered, E.164 (PR #72). Rows don't say whether the user has confirmed it. */
+  phoneNumber?: string | null;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -135,10 +198,13 @@ export interface Role {
 export interface Document {
   id: string;
   title: string;
-  referenceNumber: string;
+  /** `DOC-YYYYMMDD-HHmmss` (`-1`, `-2`… on a clash); nullable column, so older rows may lack one. */
+  referenceNumber: string | null;
   cabinetId: string;
   folderId?: string | null;
   documentType?: string | null;
+  /** Line of work it's filed under; null when none (PR #67). */
+  workstream?: DocumentWorkstream | null;
   status: 'pending' | 'in_progress' | 'on_hold' | 'closed';
   confidentiality: string; // 'public' | 'internal' | 'confidential' | 'restricted'
   urgency: string; // 'low' | 'normal' | 'high' | 'critical'
@@ -148,6 +214,8 @@ export interface Document {
   checkoutLock?: CheckoutLock | null;
   archivedAt?: string | null;
   createdBy: string;
+  /** Who `createdBy` is. On list, detail and search responses; not on create/update. */
+  creator?: PersonSummary | null;
   // No due-date field exists here on the backend (`filing.prisma` has none on
   // `Document`) — a due date lives on `Task.dueAt` / `WorkflowInstance.
   // stageDueAt` instead. A `dueDate` field used to be declared here and was
@@ -170,19 +238,44 @@ export interface DocumentVersion {
    * Not guaranteed on version-list responses, so treat as optional.
    */
   fileUrl?: string | null;
+  /** `fileUrl?action=download` (watermarked); null unless this viewer may download (PR #67). */
+  downloadUrl?: string | null;
+  /** `fileUrl?action=original`, unmarked; null without `document:download_original`. */
+  originalUrl?: string | null;
   fileSize?: number | null;
   mimeType: string;
   checksum: string;
   ocrStatus: 'pending' | 'processing' | 'completed' | 'failed';
   ocrText?: string | null;
-  /** Also on `GET /documents/:id`'s `currentVersion`, but read it through
-   *  `GET /documents/:id/summary`: that call is audited and queues summaries
-   *  for versions uploaded before the feature existed. */
+  /** On `GET /documents/:id`'s `currentVersion`. Read it from there: `GET …/summary`
+   *  queues a missing summary, so it's only called after the user asks for one. */
   aiSummary?: string | null;
   summaryStatus?: DocumentSummaryStatus;
   summaryGeneratedAt?: string | null;
   uploadedBy: string;
+  /** Who `uploadedBy` is. On `GET /documents/:id/versions` and the detail's `currentVersion`. */
+  uploader?: PersonSummary | null;
+  /** What this version changes (≤ 500 chars, PR #67); restores read "Restored from version N". */
+  changeNote?: string | null;
   createdAt: string;
+}
+
+/** One `GET /documents/:id/history` row. Edits carry `details.before`/`after` by field;
+ *  metadata changes are keyed by the field's name. */
+export interface DocumentHistoryEntry {
+  id: string;
+  action: string;
+  occurredAt: string;
+  actor: PersonSummary | null;
+  objectType: 'document' | 'document_version' | string;
+  objectId: string | null;
+  details: {
+    before?: Record<string, unknown>;
+    after?: Record<string, unknown>;
+    batch?: boolean;
+    documentCount?: number;
+    [key: string]: unknown;
+  };
 }
 
 export type DocumentSummaryStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'skipped';
@@ -221,6 +314,12 @@ export interface SavedSearch {
     status?: 'pending' | 'in_progress' | 'on_hold' | 'closed';
     confidentiality?: 'public' | 'internal' | 'confidential' | 'restricted' | 'top_secret';
     urgency?: 'low' | 'normal' | 'high' | 'critical';
+    workstream?: DocumentWorkstream;
+    /** Only together with `cabinetId`: the folder belongs to it. */
+    folderId?: string;
+    /** Created-date range as local "YYYY-MM-DD" days, both inclusive. */
+    from?: string;
+    to?: string;
   };
 }
 
@@ -235,8 +334,8 @@ export interface CheckoutLock {
   locker?: PersonSummary;
 }
 
-/** A `{id, name, email}` person embed — used for a request's requester/reviewer,
- *  a comment's author, and a signature's signer. */
+/** A `{id, name, email}` person embed next to a person id: requester, reviewer,
+ *  author, signer, locker, creator, uploader, audit actor. */
 export interface PersonSummary {
   id: string;
   name: string;
@@ -254,6 +353,8 @@ export type DocumentAccessKind = 'view' | 'route';
  * (inbox only) `document` are present once populated; absent/undefined
  * otherwise, not `null`.
  */
+export type AccessRequestStatus = 'pending' | 'approved' | 'denied' | 'revoked';
+
 export interface AccessRequest {
   id: string;
   documentId: string;
@@ -262,7 +363,8 @@ export interface AccessRequest {
   /** Missing on requests made before `3014b89`, which were all for viewing. */
   permission?: DocumentAccessKind;
   reason: string | null;
-  status: 'pending' | 'approved' | 'denied';
+  /** `revoked`: approved, then the grant was revoked (edms-backend `142be0b`). Older revokes stay `approved`. */
+  status: AccessRequestStatus;
   reviewedBy: string | null;
   reviewedAt: string | null;
   createdAt: string;
@@ -295,6 +397,14 @@ export type DocumentConfidentiality =
   'public' | 'internal' | 'confidential' | 'restricted' | 'top_secret';
 
 export type DocumentUrgency = 'low' | 'normal' | 'high' | 'critical';
+/** Backend `DOCUMENT_WORKSTREAMS` (PR #67, `6f84555`). Labels in `constants/documentWorkstreams`. */
+export type DocumentWorkstream =
+  | 'financial'
+  | 'legal'
+  | 'esg'
+  | 'operational'
+  | 'technical'
+  | 'tax';
 
 export type DocumentStatus = 'pending' | 'in_progress' | 'on_hold' | 'closed';
 
@@ -313,6 +423,7 @@ export interface UploadDocumentRequest {
   urgency: DocumentUrgency;
   fileSize?: number;
   documentType?: string;
+  workstream?: DocumentWorkstream;
   folderId?: string;
   /** Cabinet metadata, saved in the same transaction (edms-backend `dd10017`). The
    *  backend rejects the upload (400) if a required field is missing or a value
@@ -324,6 +435,8 @@ export interface UploadDocumentRequest {
 export interface UpdateDocumentRequest {
   title?: string;
   documentType?: string;
+  /** `null` takes the document out of its workstream. */
+  workstream?: DocumentWorkstream | null;
   /** Moves the document; a folder left out is cleared (edms-backend `dd10017`). */
   cabinetId?: string;
   /** `null` takes the document out of its folder, to the cabinet root. */
@@ -339,6 +452,8 @@ export interface CreateVersionRequest {
   mimeType: string;
   checksum: string;
   fileSize?: number;
+  /** Optional "what changed", trimmed by the API, ≤ 500 chars. */
+  changeNote?: string;
 }
 
 /** One entry in the `PUT /documents/{id}/metadata` body (a raw array). */
@@ -386,7 +501,15 @@ export interface WorkflowStage {
   department_id?: string;
   /** A direct child of `department_id`; the task goes to people in it. */
   sub_department_id?: string;
+  /** The routed document's submitter's manager (PR #62); excludes every field above. */
+  dynamic_assignee?: 'submitter_manager';
+  /** A user group (PR #75); excludes every other assignment field. */
+  group_id?: string;
   sla_hours: number;
+  /** `'all'`: where parallel branches meet. Each branch of a document waits
+   *  here until every one has arrived, then one task opens (edms-backend PR
+   *  #54). Only valid on a stage with two or more incoming transitions. */
+  join?: 'all';
   actions?: WorkflowStageAction[];
 }
 
@@ -432,7 +555,9 @@ export interface WorkflowTransition {
    * transitions (no `condition`) cannot carry one — the backend rejects it.
    */
   priority?: number;
-  /** Absent = the required, unconditional fallback for its `from` stage. */
+  /** Absent = unconditional: the required fallback when the stage has
+   *  conditional branches, or one of its parallel branches when it has two or
+   *  more unconditional transitions and no conditions. */
   condition?: WorkflowCondition;
 }
 
@@ -443,6 +568,8 @@ export interface WorkflowDefinitionJson {
 
 export interface WorkflowDefinition {
   id: string;
+  /** Shared by every version of one workflow (edms-backend PR #59). */
+  familyId: string;
   name: string;
   description?: string | null;
   version: number;
@@ -452,6 +579,9 @@ export interface WorkflowDefinition {
   publishedAt?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The family's highest and published versions; `GET /workflows` rows only (edms-backend PR #60). */
+  latestVersion?: number;
+  publishedVersion?: number | null;
 }
 
 export type WorkflowInstanceStatus = 'pending' | 'in_progress' | 'on_hold' | 'closed';
@@ -494,8 +624,8 @@ export interface WorkflowDocumentExecution {
  * What the caller may do with one document in a workflow (edms-backend
  * `3014b89`). A document they can't open comes back as a Restricted document:
  * title "Restricted document", classification and version nulled.
- * `canRoute` is Action access (act on it in a workflow without opening it):
- * always on task documents, only on restricted workflow documents.
+ * `canRoute` is Action access. The page also needs `canView` to act (product
+ * decision 2026-11-12): `GET /tasks/:id` reports `canRoute` without it.
  */
 export interface WorkflowDocumentAccess {
   canView: boolean;
@@ -566,7 +696,8 @@ export interface WorkflowInstance {
  *  carries every document routed together. At least one; no duplicates. */
 export interface CreateWorkflowInstanceRequest {
   workflowDefinitionId: string;
-  documents: { documentId: string; comment?: string }[];
+  /** `submitterId` is required when a stage uses `submitter_manager` (PR #62). */
+  documents: { documentId: string; submitterId?: string; comment?: string }[];
 }
 
 /** `data` shape of `GET /workflow-instances/stats`. */
@@ -673,13 +804,15 @@ export interface WorkflowBottleneckItem {
   currentStageName: string;
   workflowStatus: 'pending' | 'in_progress' | 'on_hold';
   currentTaskId: string | null;
-  assignmentType: 'user' | 'role' | 'unassigned';
+  assignmentType: 'user' | 'role' | 'group' | 'unassigned';
   assigneeId: string | null;
-  /** User name, role name, or `Unassigned`. */
+  /** User name, role name, group name, or `Unassigned`. */
   assigneeName: string;
   assigneeEmail: string | null;
   assignedRoleId: string | null;
   assignedRoleName: string | null;
+  assignedGroupId: string | null;
+  assignedGroupName: string | null;
   stageEnteredAt: string;
   ageDays: number;
   slaDueAt: string | null;
@@ -780,6 +913,14 @@ export interface Task {
    *  `3014b89`): the stage's sub-department when it names one (PR #52), else
    *  its department. Matched exactly against the user's department. */
   assignedDepartmentId?: string | null;
+  /** Set for a user-group stage (edms-backend PR #75); the task then has no
+   *  assignee, role or department, and can't be delegated (409). */
+  assignedGroupId?: string | null;
+  /** The group behind `assignedGroupId` (edms-backend PR #76). */
+  assignedGroup?: { id: string; name: string } | null;
+  /** Whether the caller may act on it now: theirs, open, workflow in progress and
+   *  `task:action` held (PR #76). Document access is checked by the action itself. */
+  canAction?: boolean;
   action?: string | null;
   status: TaskStatus;
   completedAt?: string | null;
@@ -819,6 +960,8 @@ export interface TaskDocumentSnapshot {
     workflowInstanceDocument: {
       id: string;
       documentId: string;
+      /** Whose manager a `submitter_manager` stage goes to (PR #62). */
+      submitterId?: string | null;
       addedAtStage?: string | null;
       comment?: string | null;
       addedAt?: string;
@@ -862,7 +1005,7 @@ export interface PendingDocumentRevision {
   };
 }
 
-/** Signature image metadata carried by an `approve` task action. The backend
+/** Signature image carried by an `approve` or `review` task action. The backend
  *  validates that the file extension in `fileUrl` matches `mimeType`. */
 export interface TaskActionSignature {
   fileUrl: string;
@@ -871,9 +1014,9 @@ export interface TaskActionSignature {
 
 export type TaskActionRequest =
   | {
-      /** Advancing an approval stage. The backend **requires** `signature` here
-       *  (422 without it). `comment` is persisted to the workflow activity trail. */
-      action: 'approve';
+      /** Advancing a stage. The backend **requires** `signature` on both (400 without
+       *  it; `review` since edms-backend `ae08ef5`). `comment` goes to the activity trail. */
+      action: 'approve' | 'review';
       signature: TaskActionSignature;
       comment?: string;
       note?: string;
@@ -884,7 +1027,7 @@ export type TaskActionRequest =
       documents?: { documentId: string }[];
     }
   | {
-      action: 'review' | 'reject';
+      action: 'reject';
       comment?: string;
       note?: string;
       documents?: { documentId: string }[];
@@ -1016,6 +1159,20 @@ export interface SlaConfiguration {
 
 export type SlaConfigurationUpdate = Partial<Omit<SlaConfiguration, 'id'>>;
 
+/** What the server's watermark shows; at least one is on. */
+export interface WatermarkFields {
+  includeName: boolean;
+  includeIpAddress: boolean;
+  includeTimestamp: boolean;
+}
+
+/** `GET /settings/watermark`. `updatedBy` is null until an administrator changes it. */
+export interface WatermarkSettings extends WatermarkFields {
+  id: number;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
 /** One row of `GET /sla/holidays`. `date` is a date-only value sent as an ISO
  *  timestamp at UTC midnight — read its first 10 characters. */
 export interface SlaHoliday {
@@ -1055,6 +1212,8 @@ export interface Delegation {
   scope?: DelegationScope | null;
   isActive: boolean;
   createdAt: string;
+  delegator?: PersonSummary;
+  delegate?: PersonSummary;
 }
 
 /** Body for `POST /delegations`. */
@@ -1063,6 +1222,65 @@ export interface CreateDelegationRequest {
   startsAt: string;
   endsAt: string;
   scope?: DelegationScope | null;
+}
+
+// --- Control exceptions (internal control, edms-backend 51e9d85) ---
+
+export type ControlExceptionCategory =
+  | 'missing_competitive_quotes'
+  | 'missing_approval'
+  | 'missing_documentation'
+  | 'policy_breach'
+  | 'sla_breach'
+  | 'other';
+
+export type ControlExceptionSeverity = 'low' | 'medium' | 'high' | 'critical';
+
+/** open → reported (to management) → acknowledged → resolved. */
+export type ControlExceptionStatus = 'open' | 'reported' | 'acknowledged' | 'resolved';
+
+export interface ControlException {
+  id: string;
+  title: string;
+  description: string;
+  category: ControlExceptionCategory;
+  severity: ControlExceptionSeverity;
+  status: ControlExceptionStatus;
+  departmentId: string | null;
+  department: { id: string; name: string } | null;
+  documentId: string | null;
+  document: { id: string; title: string; referenceNumber: string } | null;
+  workflowInstanceId: string | null;
+  raisedBy: string;
+  raiser: { id: string; name: string } | null;
+  raisedAt: string;
+  /** Only ids come back for these three steps, not names. */
+  reportedAt: string | null;
+  reportedBy: string | null;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+  resolutionNote: string | null;
+  updatedAt: string | null;
+}
+
+export interface ControlExceptionInput {
+  title: string;
+  description: string;
+  category: ControlExceptionCategory;
+  severity: ControlExceptionSeverity;
+  departmentId?: string | null;
+  documentId?: string | null;
+}
+
+/** `GET /control-exceptions/report`. */
+export interface ControlExceptionReport {
+  total: number;
+  byStatus: Partial<Record<ControlExceptionStatus, number>>;
+  byCategory: Partial<Record<ControlExceptionCategory, number>>;
+  bySeverity: Partial<Record<ControlExceptionSeverity, number>>;
+  byDepartment: { departmentId: string | null; departmentName: string | null; count: number }[];
 }
 
 // --- Notifications ---
@@ -1152,8 +1370,24 @@ export interface Folder {
   _count?: {
     documents: number;
   };
+  /** Own tier only; the strictest tier on the folder's path is what applies. */
+  confidentiality?: DocumentConfidentiality | null;
+  /** `false` caps access at this folder's grants (they restrict, never raise). */
+  inheritsPermissions?: boolean;
   createdAt?: string;
   updatedAt?: string | null;
+}
+
+/** One row of `GET /folders/{id}/access`. Exactly one of `roleId` / `userId` is set. */
+export interface FolderAccessGrant {
+  id: string;
+  folderId: string;
+  permission: CabinetAccessPermission;
+  roleId?: string | null;
+  userId?: string | null;
+  createdAt?: string;
+  role?: { id: string; name: string } | null;
+  user?: { id: string; name: string; email: string } | null;
 }
 
 /** @deprecated Use {@link Folder}. Kept as an alias so existing imports compile. */
@@ -1523,6 +1757,8 @@ export interface AuditEntry {
   seq: number;
   /** Null for system-originated actions. */
   actorId: string | null;
+  /** Who `actorId` is; null for system entries and for a deleted user. */
+  actor?: PersonSummary | null;
   actorType: 'user' | 'system';
   /** e.g. `"document.uploaded"`. */
   action: string;
@@ -1550,4 +1786,62 @@ export interface Branding {
   brandKey?: string;
   /** `custom` = published from /admin/branding; otherwise preset-owned. */
   source?: 'preset' | 'custom';
+}
+
+// --- Access rules (edms-backend PR #67, `b4aced3`) ---
+
+export type AccessRuleType = 'ip' | 'country';
+export type AccessRuleEffect = 'allow' | 'deny';
+
+/** `GET /access-rules`, oldest first. Unique per (type, effect, value). */
+export interface AccessRule {
+  id: string;
+  ruleType: AccessRuleType;
+  effect: AccessRuleEffect;
+  /** An IP or CIDR range for `ip`; an upper-case ISO 3166 code for `country`. */
+  value: string;
+  description: string | null;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface AccessRuleInput {
+  ruleType: AccessRuleType;
+  effect: AccessRuleEffect;
+  value: string;
+  /** ≤ 255 characters. */
+  description?: string;
+}
+
+// --- User groups (edms-backend PRs #75, #76) ---
+
+/** `GET /user-groups` row: up to 100, newest first. `assignedTasks` counts every task ever. */
+export interface UserGroup {
+  id: string;
+  name: string;
+  description: string | null;
+  isActive: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  _count: { members: number; assignedTasks: number };
+}
+
+export interface UserGroupMember {
+  id: string;
+  name: string;
+  email: string;
+  status: 'pending' | 'active' | 'inactive' | 'suspended';
+}
+
+/** `GET /user-groups/:groupId`: members oldest first. */
+export interface UserGroupDetail extends UserGroup {
+  members: UserGroupMember[];
+}
+
+export interface UserGroupInput {
+  /** 1–120 characters, unique ignoring case. */
+  name: string;
+  /** ≤ 1000 characters; `null` clears it on update. */
+  description?: string | null;
 }

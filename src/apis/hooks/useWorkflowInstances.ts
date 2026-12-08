@@ -58,19 +58,7 @@ export const useWorkflowInstanceStatusCounts = (
   });
 };
 
-/** Supervisor Team Overview, by member. Omit `departmentId` for a supervisor. */
-export const useTeamStatusMatrix = (
-  params?: DepartmentScopedParams,
-  options?: { enabled?: boolean },
-) => {
-  return useQuery({
-    queryKey: ['workflowInstances', 'teamStatusMatrix', params],
-    queryFn: () => workflowInstancesService.getTeamStatusMatrix(params),
-    enabled: options?.enabled ?? true,
-  });
-};
-
-/** Supervisor Team Overview, by cabinet. */
+/** Open items by cabinet (Management Overview). */
 export const useOpenItemsByCabinet = (
   params?: DepartmentScopedParams,
   options?: { enabled?: boolean },
@@ -113,8 +101,15 @@ export const useStartWorkflowInstance = () => {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ workflowId, documentIds }: { workflowId: string; documentIds: string[] }) =>
-      workflowInstancesService.createAndStart(workflowId, documentIds),
+    mutationFn: ({
+      workflowId,
+      documentIds,
+      submitterId,
+    }: {
+      workflowId: string;
+      documentIds: string[];
+      submitterId?: string;
+    }) => workflowInstancesService.createAndStart(workflowId, documentIds, submitterId),
     onSuccess: () => {
       invalidateInstanceViews(queryClient);
     },
@@ -129,11 +124,13 @@ export const useAttachWorkflowDocument = () => {
       instanceId,
       documentId,
       comment,
+      submitterId,
     }: {
       instanceId: string;
       documentId: string;
       comment?: string;
-    }) => workflowInstancesService.attachDocument(instanceId, documentId, comment),
+      submitterId?: string;
+    }) => workflowInstancesService.attachDocument(instanceId, documentId, comment, submitterId),
     onSuccess: () => {
       invalidateInstanceViews(queryClient);
       // The active task's `documents` gains the new one.

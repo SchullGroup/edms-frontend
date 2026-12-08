@@ -1,21 +1,23 @@
-import { useCallback, useRef } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useRef, useState } from 'react';
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   documentsService,
   DocumentFilters,
   DocumentStatsParams,
   AccessRequestInboxFilters,
+  type MetadataBatchItem,
 } from '@/apis/services/documents.service';
 import {
   CreateVersionRequest,
   Document,
   DocumentAccessKind,
+  DocumentSummary,
   DocumentMetadataValueInput,
 } from '@/types/models';
 import { ACCESS_KIND_LABEL } from '@/constants/documentLevels';
 import { useUIStore } from '@/store/useUIStore';
 import { fetchAllPages } from '@/apis/utils/fetchAllPages';
-import { documentFile } from '@/utils/documentFile';
+import { downloadFileName, FileFetchError, filesService } from '@/apis/services/files.service';
 
 export const documentKeys = {
   all: ['documents'] as const,
@@ -25,6 +27,8 @@ export const documentKeys = {
   detail: (id: string) => [...documentKeys.details(), id] as const,
   metadata: (id: string) => [...documentKeys.detail(id), 'metadata'] as const,
   versions: (id: string) => [...documentKeys.detail(id), 'versions'] as const,
+  /** Under `detail`, so every edit, metadata save, upload and restore refreshes it. */
+  history: (id: string) => [...documentKeys.detail(id), 'history'] as const,
   /** Outside `documents` on purpose: each fetch is audited, so broad
    *  `['documents']` or detail invalidations must not refetch it. */
   summary: (id: string) => ['document-summary', id] as const,
@@ -114,22 +118,39 @@ export function useDocumentVersions(id: string) {
   });
 }
 
+const HISTORY_PAGE_SIZE = 20;
+
+/** The document's change history, a page at a time ("Load more"). */
+export function useDocumentHistory(id: string) {
+  return useInfiniteQuery({
+    queryKey: documentKeys.history(id),
+    queryFn: ({ pageParam }) =>
+      documentsService.getHistory(id, { page: pageParam, limit: HISTORY_PAGE_SIZE }),
+    initialPageParam: 1,
+    getNextPageParam: (last) =>
+      last.pagination.page < last.pagination.totalPages ? last.pagination.page + 1 : undefined,
+    enabled: !!id,
+  });
+}
+
 const SUMMARY_POLL_MS = 10_000;
 /** Each fetch writes an audit row, so polling stops after a minute. */
 const SUMMARY_POLL_WINDOW_MS = 60_000;
 
-/**
- * The AI summary of the document's current version. While it is still being
- * written it polls every 10 s for up to a minute per version; after that,
- * `checkAgain` fetches once more and reopens the window. Adding or restoring a
- * version invalidates it, since the summary follows the current version.
- */
-export function useDocumentSummary(id: string, options?: { enabled?: boolean }) {
+/** The current version's AI summary, read from the document until the user asks for one.
+ *  `GET …/summary` queues a missing summary itself, so it's only polled after a request. */
+export function useDocumentSummary(id: string) {
+  const queryClient = useQueryClient();
   const pollStart = useRef<{ versionId: string; at: number } | null>(null);
+  const doc = useDocument(id);
+  // The summary cache is only ever filled by a request the user made.
+  const [requestedId, setRequestedId] = useState<string | null>(null);
+  const requested =
+    requestedId === id || queryClient.getQueryData(documentKeys.summary(id)) !== undefined;
   const query = useQuery({
     queryKey: documentKeys.summary(id),
     queryFn: () => documentsService.getSummary(id),
-    enabled: !!id && (options?.enabled ?? true),
+    enabled: !!id && requested,
     retry: false,
     refetchInterval: (q) => {
       const data = q.state.data;
@@ -145,11 +166,59 @@ export function useDocumentSummary(id: string, options?: { enabled?: boolean }) 
     },
   });
   const { refetch } = query;
+  const { refetch: refetchDocument } = doc;
   const checkAgain = useCallback(() => {
     pollStart.current = null;
-    return refetch();
-  }, [refetch]);
-  return { ...query, checkAgain };
+    return requested ? refetch() : refetchDocument();
+  }, [requested, refetch, refetchDocument]);
+
+  const request = useMutation({
+    mutationFn: () => documentsService.requestSummary(id),
+    onMutate: () => {
+      pollStart.current = null;
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(documentKeys.summary(id), data);
+      setRequestedId(id);
+    },
+    onError: (err: any) => {
+      const code = err?.response?.data?.code;
+      // One already running, or OCR still going: show and poll that instead of an error.
+      if (code === 'SUMMARY_IN_PROGRESS') {
+        setRequestedId(id);
+        if (requested) refetch();
+      } else if (code === 'OCR_IN_PROGRESS') {
+        refetchDocument();
+      }
+    },
+  });
+  const { mutate } = request;
+  const requestNew = useCallback(() => mutate(), [mutate]);
+
+  const version = doc.data?.currentVersion;
+  const fromDocument: DocumentSummary | undefined = version && {
+    documentId: id,
+    versionId: version.id,
+    versionNumber: version.versionNumber,
+    ocrStatus: version.ocrStatus,
+    summaryStatus: version.summaryStatus ?? 'pending',
+    summary: version.aiSummary ?? null,
+    generatedAt: version.summaryGeneratedAt ?? null,
+  };
+  const source = requested ? query : doc;
+
+  return {
+    data: requested ? query.data : fromDocument,
+    isLoading: source.isLoading,
+    isError: source.isError,
+    error: source.error,
+    isFetching: source.isFetching,
+    requested,
+    checkAgain,
+    requestNew,
+    isRequesting: request.isPending,
+    requestError: request.error as any,
+  };
 }
 
 export function useDocumentVersion(id: string, versionId: string) {
@@ -253,11 +322,15 @@ export function useDocumentAccessRequests(id?: string) {
   });
 }
 
-/** client_admin-only admin inbox across every document. */
-export function useAccessRequestsInbox(filters: AccessRequestInboxFilters = {}) {
+/** Access-request inbox across every document; needs `document_access_request:view`. */
+export function useAccessRequestsInbox(
+  filters: AccessRequestInboxFilters = {},
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: accessRequestInboxKeys.list(filters),
     queryFn: () => documentsService.getAccessRequestsInbox(filters),
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -297,6 +370,35 @@ export function useDenyAccessRequest() {
   });
 }
 
+export function useRevokeAccessGrant() {
+  const queryClient = useQueryClient();
+  const { addToast } = useUIStore.getState();
+
+  return useMutation({
+    mutationFn: ({
+      id,
+      userId,
+      permission,
+    }: {
+      id: string;
+      userId: string;
+      permission: DocumentAccessKind;
+    }) => documentsService.revokeAccessGrant(id, userId, permission),
+    onSuccess: (_, { id }) => {
+      queryClient.invalidateQueries({ queryKey: documentKeys.accessRequests(id) });
+      queryClient.invalidateQueries({ queryKey: accessRequestInboxKeys.all });
+      addToast('Access revoked', 'success');
+    },
+    onError: (err: any) => {
+      if (err.response?.status === 404) {
+        addToast('This access was already revoked', 'info');
+        return;
+      }
+      addToast(err.response?.data?.message || 'Failed to revoke access', 'error');
+    },
+  });
+}
+
 export function useArchiveDocument() {
   const queryClient = useQueryClient();
   const { addToast } = useUIStore.getState();
@@ -324,12 +426,59 @@ export function useUpdateDocumentMetadata() {
     onSuccess: (_, { id }) => {
       queryClient.invalidateQueries({ queryKey: documentKeys.metadata(id) });
       queryClient.invalidateQueries({ queryKey: documentKeys.detail(id) });
-      addToast('Metadata saved', 'success');
+      addToast('Filing details saved', 'success');
     },
     onError: (err: any) => {
-      addToast(err.response?.data?.message || 'Failed to save metadata', 'error');
+      addToast(err.response?.data?.message || 'Failed to save filing details', 'error');
     },
   });
+}
+
+/** The API's cap on one `PUT /documents/metadata/batch`. */
+export const METADATA_BATCH_SIZE = 50;
+
+/**
+ * Mass indexing in sequential batches of 50. Each batch is all-or-nothing; a failure stops
+ * the run and reports the documents already saved, so the caller can keep the rest.
+ */
+export function useUpdateMetadataBatch() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      items,
+      onProgress,
+    }: {
+      items: MetadataBatchItem[];
+      onProgress?: (saved: number) => void;
+    }) => {
+      const saved: string[] = [];
+      try {
+        for (let i = 0; i < items.length; i += METADATA_BATCH_SIZE) {
+          const chunk = items.slice(i, i + METADATA_BATCH_SIZE);
+          await documentsService.updateMetadataBatch(chunk);
+          saved.push(...chunk.map((item) => item.documentId));
+          onProgress?.(saved.length);
+        }
+      } catch (error) {
+        throw new MetadataBatchError(saved, error);
+      } finally {
+        saved.forEach((id) => queryClient.invalidateQueries({ queryKey: documentKeys.detail(id) }));
+        if (saved.length) queryClient.invalidateQueries({ queryKey: documentKeys.lists() });
+      }
+      return saved;
+    },
+  });
+}
+
+/** A failed mass-indexing run: `saved` made it in earlier batches, `cause` is the API error. */
+export class MetadataBatchError extends Error {
+  constructor(
+    public saved: string[],
+    public cause: unknown,
+  ) {
+    super((cause as any)?.response?.data?.message || 'Failed to save filing details');
+  }
 }
 
 export function useAddDocumentVersion() {
@@ -354,39 +503,44 @@ export function useAddDocumentVersion() {
   });
 }
 
+/** Toast text for a failed save; 415 means the type can't be watermarked, so only the original exists. */
+function downloadErrorMessage(err: any, verb: 'download' | 'export') {
+  const status = err.response?.status ?? err.status;
+  if (status === 403) return `You don't have permission to ${verb} this document`;
+  if (status === 415) return 'Only the original of this file type can be downloaded';
+  return err.response?.data?.message || err.message || `Failed to ${verb} the file`;
+}
+
 /**
- * Opens a version's file through `GET /documents/:id/versions/:versionId`, which
- * checks `document:download` plus confidentiality clearance and is audited as
- * `document.downloaded`. The signed `fileUrl` on the document and version list
- * would skip both, so downloads go through here.
- *
- * `tab` is opened by the caller inside the click handler: a tab opened after
- * the request returns would be blocked as a popup.
+ * Saves a version from the link the backend issued this viewer: `downloadUrl` (watermarked) or,
+ * with `original`, `originalUrl`. Links last 15 min, so they come fresh from the unaudited version list.
  */
 export function useDownloadDocumentVersion() {
   const { addToast } = useUIStore.getState();
 
   return useMutation({
-    mutationFn: ({ id, versionId }: { id: string; versionId: string; tab: Window | null }) =>
-      documentsService.getVersion(id, versionId),
-    onSuccess: (version, { tab }) => {
-      if (!version.fileUrl) {
-        tab?.close();
-        addToast('This version has no file attached', 'error');
-        return;
-      }
-      if (tab) tab.location.href = version.fileUrl;
-      else window.location.assign(version.fileUrl);
-    },
-    onError: (err: any, { tab }) => {
-      tab?.close();
-      addToast(
-        err.response?.status === 403
-          ? "You don't have permission to download this document"
-          : err.response?.data?.message || 'Failed to download the file',
-        'error',
+    mutationFn: async ({
+      id,
+      versionId,
+      title,
+      original = false,
+    }: {
+      id: string;
+      versionId: string;
+      title: string;
+      original?: boolean;
+    }) => {
+      const version = (await documentsService.getVersions(id)).find((v) => v.id === versionId);
+      if (!version) throw new FileFetchError('This version no longer exists', 404);
+      const link = original ? version.originalUrl : version.downloadUrl;
+      if (!link) throw new FileFetchError('Not permitted', 403);
+      const name = downloadFileName(
+        `${title} v${version.versionNumber}${original ? ' original' : ''}`,
+        version.mimeType,
       );
+      await filesService.save(link, name);
     },
+    onError: (err: any) => addToast(downloadErrorMessage(err, 'download'), 'error'),
   });
 }
 
@@ -408,33 +562,19 @@ export function usePrintDocument() {
   });
 }
 
-/** `GET /documents/:id/export` — checks `document:export`, audits
- *  `document.exported`, and returns the document with a fresh signed URL,
- *  which `tab` (opened by the caller inside the click handler) is sent to. */
+/** `GET /documents/:id/export` checks `document:export`, audits `document.exported`, and returns a
+ *  `downloadUrl` the files service accepts on `document:export` alone. */
 export function useExportDocument() {
   const { addToast } = useUIStore.getState();
 
   return useMutation({
-    mutationFn: ({ id }: { id: string; tab: Window | null }) => documentsService.exportDocument(id),
-    onSuccess: (doc, { tab }) => {
-      const url = documentFile(doc).fileUrl;
-      if (!url) {
-        tab?.close();
-        addToast('This document has no file to export', 'error');
-        return;
-      }
-      if (tab) tab.location.href = url;
-      else window.location.assign(url);
+    mutationFn: async ({ id }: { id: string }) => {
+      const doc = await documentsService.exportDocument(id);
+      const link = doc.currentVersion?.downloadUrl;
+      if (!link) throw new FileFetchError('This document has no file to export');
+      await filesService.save(link, downloadFileName(doc.title, doc.currentVersion?.mimeType ?? ''));
     },
-    onError: (err: any, { tab }) => {
-      tab?.close();
-      addToast(
-        err.response?.status === 403
-          ? "You don't have permission to export this document"
-          : err.response?.data?.message || 'Failed to export the document',
-        'error',
-      );
-    },
+    onError: (err: any) => addToast(downloadErrorMessage(err, 'export'), 'error'),
   });
 }
 

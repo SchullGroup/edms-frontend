@@ -2,6 +2,12 @@
 
 **Status:** Written 2026-08-29. Grounded in `EDMS-FRONTEND` and `edms-backend` as they exist today.
 
+> **Re-checked 2026-10-16** against the live API: **DRIFT-14 does not block the live
+> tenant.** `staff`, `supervisor`, `management` and `internal_auditor` accounts there hold
+> `workflow:view:global` and get 200 from `GET /workflows`, so C1 completes on the live
+> tenant. Only the seed (`prisma/seed-system.ts`) lacks the grant, so a freshly seeded
+> database would still hit it. Persona grants below describe the **seed**.
+
 **Revised 2026-09-04** against `edms-backend` @ `dev` (`b72e0bf`) and `EDMS-FRONTEND` @
 `dev` (`f02c7b8`). Three stories changed status — **C1 broken → done**,
 **J3 broken → partial**, **B3 gained a fixed confidentiality gate**. Counts in
@@ -124,13 +130,15 @@ their desk.
 **What they fear:** losing a document; being blamed for a delay that was actually sitting
 in a supervisor's queue; having to re-key metadata a machine could have read.
 
-**Backend rights (29 grants — 16 `own`, 9 `department`, 4 `global`; re-counted
-2026-10-15 from `prisma/seed-system.ts`):** document view/search/download/export/print at
+**Backend rights (29 grants — 16 `own`, 11 `department`, 2 `global`; re-counted
+2026-11-16 from `prisma/seed-system.ts` at `e033b58`. Was 9 `department` / 4 `global` until
+PR #70 (`4c02c7a`) moved `cabinet:view` and `folder:view` to `department`, as live already
+had them):** document view/search/download/export/print at
 `department`, `document:create:own`; versions (view `department`, create `own`); locks
 `own`; metadata, comments and signatures (view `department`, create `own`);
-`document_access_request:create`; `cabinet:view`, `department:view`; folders (view, create
-and edit `own`); `workflow_instance:view/create/route:own`; `task:view/action:own`;
-`delegation:view/create/end:own`. **No `workflow:view`** — see DRIFT-14.
+`document_access_request:create` and `department:view` (`global`); `cabinet:view` and
+`folder:view` (`department`); folder create and edit (`own`); `workflow_instance:view/create/route:own`; `task:view/action:own`;
+`delegation:view/create/end:own`. **No `workflow:view` in the seed** — see DRIFT-14. *(2026-10-16: the live tenant's role does hold `workflow:view:global` — a row the seed no longer creates.)*
 *(Was "14 grants … `workflow:view`, `workflow:route`" — the pre-2026-09-16 seed.)*
 Note the scopes — staff see their **department's** documents, not the whole tenant.
 
@@ -157,7 +165,7 @@ and `view_confidential`; versions including `restore`; locks, metadata, comments
 signatures; `user:view:department`; `workflow_instance:view/create/route/close:department`;
 `task:view/action/reassign:department` — which is what lets him see and reassign other
 people's tasks; delegation; and circulars (`create:own`, `publish`/`withdraw:department`).
-**No `workflow:view`** — see DRIFT-14. *(Was "18 grants … plus membership of
+**No `workflow:view` in the seed** — see DRIFT-14. *(2026-10-16: the live tenant's role does hold `workflow:view:global` — a row the seed no longer creates.)* *(Was "18 grants … plus membership of
 `TASK_VIEW_ALL_ROLES` and `TASK_REASSIGN_ROLES`" — those role lists no longer exist in the
 backend; `task:view`/`task:reassign` grants replaced them.)*
 
@@ -178,12 +186,13 @@ it without asking anyone.
 **What they fear:** being surprised in a board meeting; numbers that don't reconcile with
 what the operations team says.
 
-**Backend rights (27 grants — 21 `global`, 6 `own`; re-counted 2026-10-15):** `global`
+**Backend rights (29 grants — 23 `global`, 6 `own`; re-counted 2026-11-09, was 27 on
+2026-10-15 before `control_exception:view/respond` were added 2026-10-29):** `global`
 read across documents (view, search, `view_confidential`, download, export, print),
 versions, metadata, comments, signatures, cabinets, folders, departments, users, workflow
 instances, tasks and delegations — plus a small set of writes: `workflow_instance:create/route:own`,
 `task:action:own`, `delegation:create/end:own`, `document_access_request:create`, and
-circulars (`create:own`, `publish`, `withdraw`). **No `workflow:view`** — see DRIFT-14.
+circulars (`create:own`, `publish`, `withdraw`). **No `workflow:view` in the seed** — see DRIFT-14. *(2026-10-16: the live tenant's role does hold `workflow:view:global` — a row the seed no longer creates.)*
 ~~**Management cannot create, edit, or delete anything.**~~ *(Was "10 grants, all
 read-only" — no longer true: management can act on its own tasks, route its own documents,
 delegate, and publish circulars. It still cannot create or edit documents.)* (Fixed 2026-09-10: the
@@ -208,12 +217,14 @@ tracked to closure with named owners and dates.
 **What they fear:** an audit trail with gaps; being unable to prove the trail is complete;
 findings that quietly die.
 
-**Backend rights (26 grants — 21 `global`, 5 `own`; re-counted 2026-10-15):** the same
-`global` read set as management, plus `audit:view`/`audit:export` (served by the
-hash-chained `GET /audit` since 2026-09-18 — DRIFT-11), `cabinet_access:view` and
-`circular:view`. `document:view_confidential:global` lets them read confidential-tier
+**Backend rights (31 grants — 26 `global`, 5 `own`; re-counted 2026-11-09, was 26 on
+2026-10-15):** the same `global` read set as management, plus `audit:view`/`audit:export`
+(served by the hash-chained `GET /audit` since 2026-09-18 — DRIFT-11), `cabinet_access:view`,
+`circular:view`, `control_exception:view/create/edit/report` (2026-10-29) and, since PR #67,
+`document:download_original` — the unmarked stored file, to check against its checksum
+(on live since the 2026-11-11 re-seed). `document:view_confidential:global` lets them read confidential-tier
 documents (a permission since `edms-backend` `0dab81a`; it was a role list before).
-**No `workflow:view`** — see DRIFT-14. *(Was "10 grants, read-only … `audit:view` (for which
+**No `workflow:view` in the seed** — see DRIFT-14. *(2026-10-16: the live tenant's role does hold `workflow:view:global` — a row the seed no longer creates.)* *(Was "10 grants, read-only … `audit:view` (for which
 no endpoint exists)" and "deliberately cannot mutate anything". The seed now also grants
 `workflow_instance:create/route:own`, `task:action:own`, `delegation:create/end:own` and
 `document_access_request:create`. The auditor still cannot change documents, cabinets or
@@ -237,9 +248,10 @@ an approval chain without a support ticket; the system looks like their organisa
 **What they fear:** granting someone too much access by accident; a misconfigured workflow
 silently stalling every document in a cabinet.
 
-**Backend rights (72 grants, 71 `global` + 1 `own`; re-counted 2026-10-15 — was 45):**
-effectively full control of the tenant, across all 20 resources including `role`,
-`workflow`, `cabinet_access` and `circular`.
+**Backend rights (77 grants, 76 `global` + 1 `own`; re-counted 2026-11-09 — 72 on
+2026-10-15, 45 before):** effectively full control of the tenant, across all 22 resources
+including `role`, `workflow`, `cabinet_access`, `circular` and, since PR #67, `access_rule`
+(IP and country restrictions) and `document:download_original` (both on live since 2026-11-11).
 They are the **only** role in `CABINET_ACCESS_BYPASS_ROLES` (they see every cabinet
 regardless of grants) and the only seeded role holding `document:view_restricted`.
 
@@ -258,10 +270,11 @@ accurate; a bad release can be switched off without a deploy.
 **What they fear:** being *able* to read a customer's confidential documents — that is a
 liability, not a capability.
 
-**Backend rights: 18 grants** *(re-counted 2026-10-15 — was "3 grants only")* —
-`workflow:view/create/edit/publish/archive`, `workflow_instance:view/create/route/close`,
+**Backend rights: 21 grants** *(re-counted 2026-11-09 — 18 on 2026-10-15, "3 grants only"
+before)* — `workflow:view/create/edit/publish/archive`, `workflow_instance:view/create/route/close`,
 `task:view/action/reassign`, `delegation:view/end` plus `create:own`, `audit:view/export`,
-and `document_access_request:create`. Still **no `document:*` grant of any kind.** This is
+`document_access_request:create` and, since PR #67, `access_rule:view/create/delete` (on
+live since 2026-11-11). Still **no `document:*` grant of any kind.** This is
 deliberate and important: the platform admin is
 **excluded from `CABINET_ACCESS_BYPASS_ROLES`, from every confidentiality tier list, and
 from all document permissions.** The vendor cannot read customer documents. The
@@ -309,9 +322,13 @@ If filing is slow or ambiguous, people keep using shared drives and the system f
 **Acceptance criteria**
 - [x] Multiple files can be queued and filed independently
 - [x] A SHA-256 checksum is computed client-side and stored with the version
+- [x] Each upload gets its own storage key, so two files with the same name can't overwrite
+      each other's bytes: 2026-11-13, verified live (doc 01 §5, problem i)
 - [x] Cabinet and folder dropdowns are populated from the live API (`useCabinets`, `useCabinetFolders`)
 - [x] Folder options refresh when the cabinet changes
 - [x] Backend generates a unique reference (`DOC-YYYYMMDD-HHmmss`)
+- [x] The reference is shown on `/doc/[id]` and in `/search` results — 2026-11-09, verified live;
+      it isn't searchable yet (not in `search_vector`)
 - [x] Document + version 1 are created in a single transaction
 - [x] Upload failure reverts the card to `ready` and surfaces the error
 - [x] ~~⚠️ **The IDU classification is hardcoded.**~~ **Removed 2026-10-14** — the card no
@@ -328,6 +345,11 @@ If filing is slow or ambiguous, people keep using shared drives and the system f
       actually upload~~ — *re-checked 2026-10-15:* uploads go through the chunked
       presigned uploader, capped at 100 MB, accepting PDF, DOCX, XLSX, TIFF, JPEG and PNG
       (`src/constants/uploadTypes.ts`, `c8e9d24`, 2026-10-02).
+- [x] **Narrowed 2026-10-21 (PM decision):** PDF and images only, because every upload is
+      OCR'd — PDF and TIFF up to 100 MB, JPEG and PNG up to 10 MB (Textract's async image
+      limit). DOCX/XLSX are no longer accepted; ones already uploaded still open.
+- [x] **Narrowed 2026-11-16 (product decision):** TIFF dropped too, so PDF up to 100 MB,
+      JPEG and PNG up to 10 MB. The backend still allows TIFF; the frontend refuses it.
 
 **Known drift:** DRIFT-06 — the file lands in a third-party bucket the backend cannot read.
 
@@ -407,7 +429,7 @@ below.)*
 - [x] Backend: values validated against the field type on write
 - [x] Backend: required-field enforcement on update
 - [x] Admin UI to add and delete fields (`/admin/cabinets` metadata panel; since 2026-10-06
-      also the cabinet's **Metadata schema** tab on `/staff/cabinets` for its manager — 🟨 not
+      also the cabinet's **Document fields** tab on `/staff/cabinets` for its manager — 🟨 not
       verified live there)
 - [x] Edit an existing field's name and required flag (`PATCH .../metadata-fields/:fieldId`)
       — *this box said the PATCH endpoint was unused; the Designer's "Edit" button has called it
@@ -426,6 +448,32 @@ below.)*
 - [ ] Document detail renders and edits them
 - [ ] ⚠️ Backend bug: sending all-null values to clear metadata silently no-ops
       (`normalized.length === 0` short-circuits the write)
+- [x] Mass indexing: fill in metadata for many existing documents at once (GBB 4.3) —
+      *wired 2026-11-10, verified live:* **Index selected** on `/search` opens
+      `/search/mass-index`, one table per cabinet with an "Apply to all" per column, saved
+      through `PUT /documents/metadata/batch` (PR #67) in batches of 50. For
+      `document_metadata:edit` holders (`client_admin`, `supervisor`) with Edit on the cabinet
+
+---
+
+### A5 — File a document under a workstream · 🟨 **Partial** *(new 2026-11-09)*
+
+> **As** Chika,
+> **I want to** mark each document as financial, legal, ESG, operational, technical or tax,
+> **so that** everything for one line of an assessment can be pulled up together.
+
+**Current state:** edms-backend PR #67 (`6f84555`, live 2026-11-09) adds a nullable
+`workstream` to documents: set on upload, changed or cleared with `PATCH`, and a filter on
+`GET /documents` and `/documents/search`. Since 2026-11-10 (ticket 04, verified live) the
+frontend sets it on `/upload`, shows and changes it on `/doc/[id]`, and filters by it on
+`/search`. Cabinet browsing has no workstream filter yet. GBB checklist 3.4–3.9.
+
+**Acceptance criteria**
+- [x] Backend: `workstream` on create, `PATCH` (null clears) and as a list/search filter
+- [x] Choose a workstream on upload (ticket 04, 2026-11-10)
+- [x] Show and change it on the document page, "None" clears it (ticket 04, 2026-11-10)
+- [x] Filter by it on `/search`, saved with the search (ticket 04, 2026-11-10)
+- [ ] Filter by it when browsing a cabinet (`/staff/cabinets`)
 
 ---
 
@@ -471,6 +519,10 @@ DRIFT-06 asks for is unbuilt.
 - [x] Re-index on title change, metadata update, and version restore — **2026-10-14** (PR #51)
 - [x] Index by title regardless of OCR outcome, so a failed OCR never makes a document
       unfindable — **2026-10-14** (PR #51). *No backfill for versions stranded earlier*
+- [x] Narrow by folder and by created date (GBB 5.3) — **2026-11-09**, `/search`'s Folder and
+      Created facets (`folderId`, PR #65; `from` / `to`, PR #67), with or without text, kept in
+      saved searches. Verified live as `staff_finance`. A folder matches only documents filed
+      directly in it, not in its sub-folders
 - [ ] Search-term highlighting in results
 - [ ] `search.executed` audit event (defined in the schema, never written)
 
@@ -523,7 +575,12 @@ trail** fed from the live `GET /workflow-history` endpoint (`WorkflowActivityPan
 - [x] Checkout / check-in from this screen
 - [x] **AI summary of the current version (2026-10-13, verified live)** — `GET /documents/:id/summary`
       (Gemini, written after OCR). The card says when it's still being written, when the file has no
-      readable text, and when OCR or the summary failed
+      readable text, and when OCR or the summary failed. Since 2026-10-20 (verified live) a failed
+      summary can be retried and a finished one regenerated (`POST /documents/:id/summary`).
+      Since 2026-10-23 (verified live) the same card is on the workflow page for the selected
+      document, so reviewers read it next to the document they're acting on. Also since
+      2026-10-23, nothing is summarised automatically from the UI: a document without a
+      summary shows **Summarize**. The backend still summarises each upload after OCR (BE-22)
 - [x] Edit title, type, folder, confidentiality, urgency, status
 - [x] Workflow stage rail + activity trail from live `GET /workflow-history` (since the
       `feature/management` merge)
@@ -534,14 +591,14 @@ trail** fed from the live `GET /workflow-history` endpoint (`WorkflowActivityPan
       signature to live on the one workflow trail (`POST /tasks/:id/action`'s
       `comment`/`approve`'s `signature`), not split across a second thread. "Mark
       reviewed" now opens an optional-comment modal too — see DRIFT-08 in doc 01 and
-      BE-16/BE-17 in `BACKEND_REQUESTS.md` for what's still needed (an optional
-      signature on `review`; multi-document workflow instances shipped in the
+      BE-16, now closed: `review` takes a signature, **required** since edms-backend
+      `ae08ef5` and captured in the modal since 2026-10-23; multi-document workflow instances shipped in the
       backend and were wired 2026-10-07 — DRIFT-19 in doc 01).
 - [ ] 🟨 **The backend audit trail is real now (DRIFT-11 revised, 2026-09-18)** — it
-      auto-writes hash-chained entries server-side and `/admin/audit` reads it live. But
-      this page still calls the old no-op `useCreateAuditLog` (there's no write endpoint
-      to point it at — entries are a side effect of other actions, not client-logged),
-      and doesn't render anything from the real trail. Only the *workflow* history above
+      auto-writes hash-chained entries server-side and `/admin/audit` reads it live. The
+      page's old no-op `useCreateAuditLog` calls were deleted 2026-11-16 (entries are a
+      side effect of other actions, not client-logged). It doesn't render anything from the
+      real trail. Only the *workflow* history above
       is real on this page; whether document views/edits/downloads land in the real
       trail as backend-side actions is unverified.
 - [x] Preview and download: `GET /documents/:id` returns a presigned `fileUrl` the viewer
@@ -573,7 +630,7 @@ downloads, and `GET /documents/:id/export` and `/print` are new. Seeded: `staff`
 The frontend's Download (document page, workflow viewer, each version's Open) now checks
 the same rule and fetches through the version endpoint, so each download is audited.
 Print (in the PDF viewer's toolbar) calls `GET /documents/:id/print` first and prints page
-images with the watermark burned in; Export (document page) goes through
+images carrying the server's watermark; Export (document page) goes through
 `GET /documents/:id/export`. Both shown only with the permission (2026-10-08).
 
 **Acceptance criteria**
@@ -589,6 +646,14 @@ images with the watermark burned in; Export (document page) goes through
       live API (audited call made, watermarked print frame built)
 - [x] Download and Export clicked through end to end in the UI (2026-10-09): each made its
       audited call and opened the signed URL
+- [x] Downloads use the per-viewer `downloadUrl` the backend issues (PR #67), watermarked for
+      PDFs and images alike, and are audited when the file is fetched (2026-11-11, verified live
+      in Edge as `staff_finance`)
+- [x] Administrators choose what the watermark shows (name, IP, time) on `/admin/policies`
+      (backend PR #78; 2026-11-25, verified live in Edge as `client_admin`)
+- [x] **Download original** (the unmarked file, `originalUrl`) for holders of
+      `document:download_original`: verified live in Edge as `client_admin` (2026-11-11, after the re-seed),
+      audited with `original: true`
 
 ---
 
@@ -634,7 +699,10 @@ built and unreachable.
       routes — the checks live in the services, so grep `_FORBIDDEN`.)*~~ *(2026-10-15:
       `workflows.router.ts` now has 40 `requirePermission` calls across its 39 routes —
       the router-level checks landed with the 2026-09-16 RBAC refactor.)*
-- [ ] 🔴 ⚠️ **Blocked again, by a different cause (DRIFT-14).** `GET /workflows` — the
+- [x] 🟨 **Not blocked on the live tenant (re-tested 2026-10-16)** — its four non-admin
+      roles hold `workflow:view:global` and get 200 from `GET /workflows`. The gap below
+      is real in the **seed**, so a freshly seeded database would still hit it (DRIFT-14,
+      now 🟠 latent). *Was:* 🔴 ⚠️ **Blocked again, by a different cause (DRIFT-14).** `GET /workflows` — the
       list `useRouteToWorkflow` needs to build its picker — requires `workflow:view`, and
       `prisma/seed-system.ts` grants that only to `client_admin` and `schulltech_admin`
       (re-checked 2026-10-15). `staff`, `supervisor`, `management` and `internal_auditor`
@@ -649,23 +717,31 @@ built and unreachable.
 
 ---
 
-### C2 — Work my task queue · ✅ **Done**
+### C2 — Work my task queue · 🟨 **Partial**
 
 > **As** David (Supervisor),
 > **I want** a single prioritised list of everything waiting on me, with the most urgent
 > and most overdue at the top,
 > **so that** I work the right thing first instead of whatever is most recent.
 
-**Current state:** genuinely well built on both sides. `tasks.repository` prioritises by
-document urgency then due date; `tasks.service` correctly resolves both direct assignment
-and role-pool assignment, and honours active delegations.
+**Current state:** assignment is well built: `tasks.service` resolves both direct
+assignment and role-pool assignment, and honours active delegations. Prioritising is
+not: `GET /tasks` sorts oldest-created first, or by earliest deadline with `sort=dueAt`;
+it has no urgency order or filter. *(Corrected 2026-10-19 — this said `tasks.repository`
+"prioritises by document urgency then due date"; on `origin/dev` `listTasks` orders by
+`createdAt` unless asked for `dueAt`.)*
 
 **Acceptance criteria**
 - [x] `GET /tasks` returns tasks assigned to me directly **or** to a role I hold
 - [x] Oversight roles can request `scope=all` (holders of `task:view` wider than `own`; was `TASK_VIEW_ALL_ROLES`, removed 2026-09-16)
-- [x] Prioritised by urgency then due date
+- [ ] 🟨 Prioritised — by due date only (`sort=dueAt`, most overdue first). The backend
+      has no urgency sort, and My Tasks dropped its in-browser urgency sort and filter on
+      2026-10-19: they only ever reordered the 20 tasks loaded. Since 2026-10-20 My Tasks
+      opens on Open tasks (`status=pending`) and `/supervisor/approvals` asks for
+      `sort=dueAt` (it was oldest first)
 - [x] Due/overdue state visible per row
-- [x] Paginated
+- [x] Paginated — `/staff/tasks` pages through `GET /tasks` (20 a page, Prev/Next) since
+      2026-10-19. *Was:* it loaded only the first 20, oldest first, with no way to see more
 - [x] Frontend: `/staff/tasks`, `/supervisor/approvals` both live
 - [x] `/staff/tasks`'s Overdue filter and "Sort: Due date" are applied server-side
       (`overdue`, `sort=dueAt`, edms-backend PR #50), so they cover the whole queue, not
@@ -711,7 +787,10 @@ and role-pool assignment, and honours active delegations.
 `startsAt`/`endsAt`, an optional JSON `scope` limiting it to particular cabinets or
 workflows, an `isActive` flag, and full CRUD at `GET/POST /delegations` and
 `POST /delegations/:id/end`. `tasks.service` already resolves delegations when listing and
-actioning tasks.
+actioning tasks. Since `edms-backend` `436ea83` (2026-10-29) a delegation in effect also
+reassigns the delegator's open tasks to the delegate. New assignments move at once, and
+existing ones move on a 5-minute worker. Each move sends the usual `task.delegated`
+notification.
 
 **A UI now exists** (`/delegations`, reachable from the Staff and Supervisor nav): create a
 time-bounded delegation to a colleague, optionally scoped to specific cabinets; separate
@@ -740,19 +819,44 @@ one activates.
 > long they have,
 > **so that** the process is enforced by the system rather than remembered by people.
 
-**Current state:** `/admin/workflows` is a substantial 493-line designer wired to the real
+**Current state:** `/admin/workflows` lists every workflow by status (Published / Drafts /
+Archived, with search) and opens each in the designer at `/admin/workflows/[id]` (since
+2026-10-20; before, a dropdown that only saw the first 20). The designer is wired to the real
 `/workflows` endpoints. Definitions are versioned JSON with `draft → published → archived`
 lifecycle.
 
 **Acceptance criteria**
-- [x] Create, edit, publish and archive definitions
+- [x] Create, edit, publish and archive definitions; since 2026-10-20 (verified live) delete a
+      draft that was never started, and unarchive an archived one
 - [x] Stages with sequential transitions, SLA hours and role/user assignment
-- [x] Published definitions are immutable; edits require a new version
+- [x] Assign a stage to the submitter's manager — edms-backend PR #62 (live 2026-11-03):
+      users carry a `managerId`, a stage can set `dynamic_assignee: 'submitter_manager'`, and
+      routing names a `submitterId`. UI since 2026-11-03: Admin → Users **Reports to**, the
+      designer's **Manager** option and routing's **Submitted for**. Request shapes checked
+      against live and clicked through by the product owner 2026-11-03. A submitter with no manager leaves a
+      stuck `pending` workflow (backend ask, doc 01 §7)
+- [x] Assign a stage to a user group — edms-backend PR #75 (`b9c2d6c`, live 2026-11-20):
+      `/user-groups` (create, add and remove members; `client_admin`, `schulltech_admin`) and a
+      stage's `group_id`; every active member can act on the task, nobody can delegate it.
+      Frontend since 2026-11-20 (not verified live): group members can act on the workflow page,
+      Delegate is disabled there, and group stages show the group's name (since 2026-11-23,
+      from `assignedGroup`; membership comes from `canAction`). Since 2026-11-23 (on PR #76):
+      **Admin → User Groups** creates, renames, deactivates and reactivates groups and adds
+      and removes members, and the designer's **Group** tab assigns a stage to one.
+      Verified live 2026-11-23: members added to "Reviewers" from its page, Finance Invoice
+      Workflow v2 gives Staff Review to it, and an invoice went through end to end (both
+      members saw the task, one reviewed, the supervisor approved). Create, rename, remove and
+      deactivate are checked only against mocked responses
+- [x] Published definitions are immutable; edits require a new version. Since 2026-10-26
+      (edms-backend PR #59, verified live) that is a real version: ⋮ → **New version** copies
+      the published workflow into draft v+1 of the same family, and publishing it archives
+      the old one. Before, the only route was Clone, which started an unrelated workflow
 - [x] ✅ **Authorization now enforced** (2026-09-04). `definitions.service.ts` asserts on
       every method: `assertCanView` on list/getById, `assertCanManage` on
       create/update/publish/archive, with `WORKFLOW_DEFINITION_MANAGE_ROLES` =
       `client_admin` + `schulltech_admin`. DRIFT-05 resolved.
-- [ ] 🔴 **Read access is over-restricted (DRIFT-14).** `GET /workflows` requires
+- [ ] 🟠 **Read access is over-restricted in the seed (DRIFT-14)** — *not on the live
+      tenant, whose roles still hold `workflow:view:global` (re-tested 2026-10-16).* `GET /workflows` requires
       `workflow:view`, which the seed grants only to `client_admin` and
       `schulltech_admin` (re-checked 2026-10-15), so `staff`, `supervisor`, `management`
       and `internal_auditor` cannot list definitions to route into. *(Was described as
@@ -760,7 +864,19 @@ lifecycle.
       `workflow:view:global` grant". That constant is gone, and no non-admin role holds
       `workflow:view` in today's seed.)*
 - [x] ✅ `// @ts-nocheck` removed 2026-10-08 — the page type-checks
-- [ ] Parallel branches — still not supported
+- [x] ✅ Parallel branches — backend merged 2026-10-16 (edms-backend PR #54: unconditional
+      fan-out, child executions with their own task and SLA, `join: 'all'` barrier stages).
+      Designer since 2026-10-17: **"+ Add parallel branch"** and **Branches meet at** in
+      `BranchEditorCard`; `applyStageRouting` saves the fork, its branches' onward routes and
+      the join in one PATCH, and `validateParallelRouting` mirrors the backend's graph checks
+      (`validateDefinition` adds each stage's fallback rules for stage add/delete/move,
+      2026-10-20). The
+      backend accepted and rejected the same definitions as the frontend in a live API check
+      (2026-10-17), and the designer was clicked through in a browser on 2026-10-18 (TEST_PLAN
+      TP-Q2, Q15–Q18). Running one failed with a 500 at the fork (2026-10-18, BE-19) until
+      backend `ae08ef5` (PR #58, 2026-10-23); confirmed working by the product owner 2026-11-11.
+      The 500 came back on 2026-11-12 (BE-28: half the time with one document, always with
+      two); fixed in backend `9bdb9a6` (PR #73) and confirmed on live by the product owner 2026-11-13
 - [x] Conditional branches — backend conditional routing merged 2026-10-06
       (`definitions.validation.ts` condition rules, `matchesWorkflowCondition` in
       `tasks.service.ts`), and the designer has a branch editor since 2026-09-29
@@ -817,6 +933,10 @@ lifecycle.
 - [x] Version list and single-version fetch endpoints, wired to the UI
 - [ ] ⚠️ Duplicate detection is not implemented despite the checksum index existing
 - [ ] No side-by-side version diff
+- [x] A note on each new version saying what changed, and a change history with before/after
+      values (GBB 8.4) — *wired 2026-11-10 (ticket 05, verified live):* "What changed?" when
+      uploading a revision, shown in the versions list; a History card on `/doc/[id]` from
+      `GET /documents/:id/history` (PR #67)
 
 ---
 
@@ -867,6 +987,9 @@ and search. The design is sound.
       `top_secret`, and the document page's "Change classification" dialog (2026-10-08)
       disables uncleared tiers using the backend's rule. *(This item used to say the
       doc-detail edit form offered Top Secret from `SEED.policies`; no such form existed.)*
+- [x] A one-off grant to a document (an approved access request, View or Action) can be
+      revoked again: **Revoke** on `/admin/access-requests` (2026-11-11, verified live in Edge); since 2026-11-13 the request then reads
+      **Revoked**, and the person can ask again (verified live)
 
 ---
 
@@ -956,7 +1079,37 @@ role takes effect in the UI without a code change.
 - [x] The UI matrix editor calls the API instead of the local store
 - [x] Create / rename / delete roles, assign / remove roles on a user
 - [ ] Guard rails preventing an admin from removing their own admin rights
-- [ ] `role.permissions_updated` audit entry (frontend writes a local `auditAction` only)
+- [x] `role.permissions_updated` audit entry: written by the backend (`roles.router.ts`), seen in
+      the live trail 2026-09-18. The frontend's duplicate local `auditAction` call was removed 2026-11-13
+
+---
+
+### E5 — Restrict a folder within a cabinet · ✅ **Done**
+
+> **As** Bola,
+> **I want to** mark the Payroll folder Restricted and limit it to the Finance supervisors,
+> **so that** a cabinet the whole department can open still keeps its most sensitive folder
+> to the people who need it.
+
+**Current state (2026-11-04):** edms-backend PR #65 (live 2026-11-04) added a folder tier,
+an inheritance switch and per-folder grants. The page is
+`/staff/cabinets/[cabinetId]/folders/[folderId]/access`, linked as **Permissions** from an
+open folder.
+
+**Acceptance criteria**
+- [x] A client admin sets or clears a folder's confidentiality; the strictest tier on the
+      path applies, and people without that clearance don't see the folder, its sub-folders
+      or their documents (`PATCH /folders/:id/confidentiality`)
+- [x] A client admin stops a folder inheriting the cabinet's access, after a confirm that
+      warns when it has no grants (`PATCH /folders/:id/inheritance`)
+- [x] Grants to roles or users, which only restrict (each person gets the lower of their
+      cabinet level and their grant). Anyone with `folder:edit` and folder `edit` manages
+      them, never for themselves, a role they hold or above their own level
+      (`GET/POST/DELETE /folders/:id/access`)
+- [x] Tier and "Custom access" markers in the cabinet tree, folder cards and upload folder
+      pickers
+- [x] Verified live 2026-11-04: restricting "Test Parent" to `supervisor_finance` hid it,
+      its sub-folder and its document (404) from `staff_finance`; reverted after
 
 ---
 
@@ -979,11 +1132,17 @@ directly instead of walking every page of `/tasks` and rolling counts up in the 
 aggregation stopgap; a member's row still lazily fetches their actual task list (capped at
 100) only once expanded/clicked, for the reassign action.
 
+**2026-11-23:** Team Overview no longer shows per-person counts. It answers "what needs me,
+and where is the team slipping" from `bottlenecks-ageing`, the on-time trend and the
+supervisor's own queues; `/supervisor/workload` is where load is compared and rebalanced.
+
 **Acceptance criteria**
 - [x] `/supervisor/workload` renders per-person counts from a server-side aggregate
       (`GET /tasks/workload`), not a client-side walk of every task
-- [x] `/supervisor` (Team Overview) renders the member × status matrix and open-items-by-
-      cabinet from their own dedicated endpoints
+- [x] `/supervisor` (Team Overview) shows team health, what's waiting on the supervisor and
+      the oldest open items, from server-side endpoints *(rebuilt 2026-11-23: the member ×
+      status matrix counted uploads, not work held, so per-person load now lives on
+      `/supervisor/workload` only; see BE-33)*
 - [x] Reassignment via `PATCH /tasks/:id/reassign`, gated by `task:reassign` (was `TASK_REASSIGN_ROLES`)
 - [x] Supervisor omits `departmentId`; the backend resolves it — no department picker in
       the UI (per the API guide's §4 rule)
@@ -1021,8 +1180,8 @@ resolved 2026-09-21.)*
       (summary + ageing/stage distributions + paginated detail rows) rather than computing
       ageing from `SEED` documents. `slaStatus` (`healthy | due_soon | breached | paused |
       not_started`) and `workflowStatus` render as two separate badges, per the API guide's
-      explicit "don't merge these" rule. The staff dashboard's Overdue/SLA tile and the
-      bottleneck banner now also draw on the persisted `GET /sla/breaches` event feed, not
+      explicit "don't merge these" rule. The bottleneck banner (and the staff dashboard's
+      Overdue tile until 2026-11-20, when it switched to `GET /tasks?overdue=true`) draws on the persisted `GET /sla/breaches` event feed, not
       ad-hoc `dueAt < now` math — though the guide itself notes the two totals
       (`bottlenecks-ageing.summary.breachedItems` vs `sla/breaches.pagination.total`) aren't
       guaranteed to agree, since one is a live calculation and the other a persisted event log
@@ -1081,7 +1240,10 @@ sitting, and which have stalled.
       `WORKFLOW_INSTANCE_MANAGE_ROLES` gates hold/resume/close. *Previously* any
       authenticated user could hold, resume or close any instance, and this screen made
       that a two-click operation.
-- [ ] ⚠️ Hold/resume/close are not audit-logged (`useCreateAuditLog` is a no-op, DRIFT-11)
+- [x] Hold/resume/close are audit-logged by the backend (`workflow.on_hold`, `workflow.resumed`,
+      `workflow.closed` via the routes' `audit()` middleware; *in code, not checked live*).
+      *(Said "not audit-logged" because the frontend's no-op `useCreateAuditLog` stood in;
+      that hook was deleted 2026-11-16.)*
 - [ ] No error state — a failed instance fetch shows nothing rather than a retry
 - [ ] SLA / ageing indicators per instance (the list shows status, not time-in-stage)
 
@@ -1154,7 +1316,8 @@ alignment), not to count records.
 
 > ~~⚠️ **This entire epic is currently a mock on both sides.**~~ *(2026-10-15: no longer
 > true. The audit trail is real on both sides — H1 is 🟨. Findings (H2) are still mock and
-> separation-of-duties checks (H3) are not built.)*
+> separation-of-duties checks (H3) are not built.)* *(2026-10-29: H3 was dropped
+> 2026-10-21; the findings mock gave way to control exceptions, new story H4 🟨, so H2 is ⬜.)*
 
 ---
 
@@ -1181,15 +1344,21 @@ alignment), not to count records.
   and doc 05 lists it ✅ Live (confirmed in the product owner's testing, 2026-10-08).
   `/admin/audit` was wired to the real trail 2026-09-18. The status was left at 🟥 Mock
   after both moved; it is 🟨 rather than ✅ because several criteria below are unverified.
-- `useCreateAuditLog()` still resolves after a 400 ms `setTimeout` and does nothing — the
-  "action logged" toasts it drives are not audit entries.
+- ~~`useCreateAuditLog()` resolves after a 400 ms `setTimeout` and does nothing~~ — deleted
+  2026-11-16 with its 9 call sites; the backend writes those entries itself.
 
 **Acceptance criteria**
 - [ ] Every mutating service writes an audit entry *(not audited service by service)*
 - [x] Document view and download are logged — `documents.router.ts` records
       `document.viewed` and `document.downloaded` *(in code; not checked live)*
 - [ ] Entries capture actor, actor type, action, object type, object ID, before/after diff,
-      IP address and user agent
+      IP address and user agent *(PR #67: document edits and metadata changes now carry a
+      field-level before/after)*
+- [x] Time spent viewing each document, per person (GBB 2.2) — *recorded since 2026-11-10*
+      (ticket 06, verified live): `/doc/[id]` and the workflow page keep a view session with
+      heartbeats (`/document-views`) while visible. *Report wired 2026-11-10 (ticket 07,
+      verified live):* a **Viewing time** card on `/doc/[id]` for `audit:view` holders, with a
+      date range and CSV export (`GET /document-views/report`)
 - [x] `entryHash` chains to `prevHash`; a verification endpoint proves chain integrity —
       `GET /audit/verify`, chain checked intact live 2026-09-18 (DRIFT-11)
 - [ ] The database role used by the app cannot `UPDATE` or `DELETE` the table
@@ -1200,7 +1369,7 @@ alignment), not to count records.
 
 ---
 
-### H2 — Track findings to closure · 🟥 **Mock**
+### H2 — Track findings to closure · ⬜ **Not built** *(was 🟥 Mock until 2026-10-29)*
 
 > **As** Femi,
 > **I want to** raise a finding against a document or process, assign an owner and a due
@@ -1212,35 +1381,62 @@ alignment), not to count records.
 Prisma schema and no endpoint.** Everything a user does here is lost on
 `localStorage.clear()`.
 
+*2026-10-29:* `edms-backend` `51e9d85` adds the nearest thing: **control exceptions**, the
+internal control unit's record of an issue seen in a transaction or department. Each has a
+severity, a status (open → reported → acknowledged → resolved), optional links to a
+department, document and workflow, and a resolution note. Reporting one notifies
+management. It has no owner or due date, so it doesn't meet the `Finding` criteria below.
+Its screens are story H4.
+
+*Later 2026-10-29 (product decision):* the Findings menu item now opens control exceptions,
+and `/auditor/findings` and `/management/findings` redirect there. The fixture tracker is
+gone, so H2 is ⬜: nothing tracks owners or due dates until a `Finding` model exists.
+
 **Acceptance criteria**
 - [ ] `Finding` model: severity, status, owner, due date, linked document/workflow, evidence
 - [ ] CRUD endpoints
-- [ ] Findings visible to management — `/management/findings` is a 7-line **re-export**
-      of `/auditor/findings`, so management sees the same mock screen, not a
-      management-oriented view
+- [ ] Findings visible to management — ~~`/management/findings` is a 7-line **re-export**
+      of `/auditor/findings`~~ both pages redirect to control exceptions (H4) since
+      2026-10-29
 - [ ] Notification to the assigned owner
 - [ ] Ageing and overdue-finding reporting
 
 ---
 
-### H3 — Verify separation of duties · ⬜ **Not built**
+### H4 — Report audit findings to management · 🟨 **Partial** *(new 2026-10-29)*
 
-> **As** Femi,
-> **I want** the system to prevent one person both approving and auditing the same
-> document,
-> **so that** the control is structural rather than a policy people remember.
+> **As** Femi, in the internal control unit,
+> **I want to** record an issue I found in a transaction or department and report it to
+> management,
+> **so that** someone with authority acknowledges it and records how it was resolved.
 
-**Current state:** SoD is described in `../../out/DOCUMENTATION.md` as a platform feature.
-**No SoD logic exists in either codebase.** There is no rule preventing a user holding both
-`supervisor` and `internal_auditor`, and nothing checks actor identity across workflow
-stages.
+**Current state:** `edms-backend` `51e9d85` adds `control_exceptions` and 8 routes. The
+frontend built the same day: a shared register at `/control-exceptions`, a raise page and an
+edit page (pages, not modals, by product decision), a detail page with the lifecycle actions,
+and a report. The auditor's and management's Findings menu items open it. The UI calls them
+**audit findings** (renamed 2026-11-13); the API and module keep `control-exceptions`. Live was re-seeded
+2026-11-11 and the whole lifecycle walked through on live 2026-11-12. It stays 🟨 for the two
+open criteria below: the history's unnamed actors and the missing workflow link.
 
 **Acceptance criteria**
-- [ ] Configurable mutually-exclusive role pairs
-- [ ] Workflow stages cannot be actioned by the same user who actioned the previous stage
-      (where configured)
-- [ ] SoD violations surfaced as findings
-- [ ] Attempted violations logged
+- [x] Backend: exception with category, severity, status and optional department, document and
+      workflow links; open → reported → acknowledged → resolved (`51e9d85`)
+- [x] Raise and edit (while open) on their own pages; required title, description, category
+- [x] Report to management; every active `management` user is notified
+- [x] Management acknowledges, then resolves with a required note
+- [x] Register filtered by status, category, severity, department and date; counts report
+      with CSV export
+- [x] Verified end to end on the live tenant (2026-11-12, after the 2026-11-11 re-seed)
+- [ ] History names who reported, acknowledged and resolved (the API returns ids only)
+- [ ] Link a workflow from the form (the API accepts one; the form offers department and
+      document only)
+
+---
+
+*H3 (Verify separation of duties) was **removed from scope 2026-10-21** by PM decision,
+along with redaction and its policy. Neither was ever built in either codebase; the
+mock UI that implied them (a findings control area, a coverage gauge, fixture
+exceptions, policy controls, a feature flag) was removed the same day.*
 
 ---
 
@@ -1296,6 +1492,9 @@ whole flow." — and the first three "missing" bullets below.
 - [x] First-login password set — `/set-password?token=…`
 - [x] Password reset — `POST /auth/forgot-password` + `POST /auth/reset-password`
 - [ ] Login rate limiting
+- [ ] Invite many at once — edms-backend PR #77 (`34a98d6`, live 2026-11-23): `POST /users/import`
+      takes a CSV or `.xlsx` (dry run, per-row results, same rules as `POST /users`) and
+      `GET /users/import/template` gives the blank file. No upload page yet
 
 ---
 
@@ -1400,7 +1599,8 @@ workflow completed), `sla.service.ts` (SLA warning and breach), `documents.servi
 (access requested, granted, denied), `checkout-overdue.service.ts` (overdue checkouts) and
 `circulars.service.ts` (published, reminders). Doc 01 records this as DRIFT-10, resolved
 2026-09-21. Stays 🟨 because nobody has yet clicked through a notification arriving end
-to end (doc 05 lists `/notifications` as 🟨 for the same reason).
+to end. *(2026-11-11: now clicked through, see the criteria; the story stays 🟨 for digest, email
+and delegation activation, which aren't verified.)*
 
 *Superseded (2026-09-04): "the pipe is built end to end and nothing is ever put into it."*
 
@@ -1426,7 +1626,9 @@ wired to an endpoint that correctly returns an empty list, forever.~~ *(True on
 - [x] `NotificationPreference` model respected by the read/write endpoints
 - [x] **Notifications actually emitted** on task assignment, completion, reassignment,
       delegation, SLA warning/breach and workflow outcomes *(in code since 2026-09-21,
-      DRIFT-10; not yet clicked through end to end)*. ~~**nothing calls `notifyUser`**~~
+      DRIFT-10)*. **Clicked through live 2026-11-11** (ticket 16): uploads and new versions to the
+      cabinet's people (public/internal only), task assigned, changes requested, workflow completed
+      and access decisions all arrive, read well and open the right page; read state persists. ~~**nothing calls `notifyUser`**~~
 - [ ] Notification when a date-bounded `Delegation` activates — `delegations` emits
       nothing; only per-task delegation (`task.delegated`) notifies
 - [ ] Digest mode honoured by a scheduled job — *in code* (`notifications/workers/digest.workers.ts`,
@@ -1560,6 +1762,21 @@ error paths and workers).
 - [ ] No `helmet` or comparable security headers
 - [ ] No request body size limit on `express.json()`
 - [ ] Access-token cookie TTL (1 day) disagrees with the JWT TTL (15 min)
+- [x] Two-factor sign-in with an authenticator app (GBB 1.2) — *wired 2026-11-10, verified
+      live (tickets 09, 10).* **Admin-managed since 2026-11-13** (backend PRs #71/#72;
+      `backend-dev-2026-11-12/01`–`03`, verified live): an admin ticks **Require two-step
+      sign-in** on the invite form or uses **Require two-step** on `/admin/users`, and the user
+      sets it up at their next sign-in (app QR code and key, or an emailed code; 10 recovery codes
+      to copy or download before entering). Users can no longer set it up, switch method or turn it
+      off themselves; `/account/security` shows the status. Sign-in then asks for the 6-digit
+      code, or a single-use recovery code, within 5 minutes of the password. An admin with global
+      `user:edit` resets it for someone who lost their device (**Reset two-step**, shown only for
+      users who have it on). ✅ Email codes confirmed by the product owner's testing (2026-11-16). 🟨 SMS (PR #72) wired 2026-11-16, not verified: an admin adds a mobile number, users choose **Text message** at set-up
+- [ ] Sign in with Active Directory (GBB 1.3) — *backend done, no UI:* `/auth/sso/*` over
+      OIDC (PR #67). Not configured on live (`enabled: false`). Ticket 14
+- [x] Block or allow access by IP range and country (GBB 1.6) — `/admin/access-rules` (2026-11-11,
+      verified live with a TEST-NET block rule). 🟨 Country rules are refused on live until the server
+      sets `GEO_COUNTRY_HEADER`
 
 ---
 
@@ -1567,29 +1784,38 @@ error paths and workers).
 
 | Epic | ✅ Done | 🟨 Partial | 🟥 Mock | ⬜ Not built | Verdict |
 |---|---|---|---|---|---|
-| A — Capture & Filing | 2 | 1 | 0 | 1 | Core works; enrichment missing |
+| A — Capture & Filing | 2 | 2 | 0 | 1 | Core works; enrichment missing; workstreams wired except cabinet browsing (A5, 2026-11-10) |
 | B — Retrieval & Search | 1 | 3 | 0 | 0 | Search indexes every document since PR #51 (2026-10-14); download gated and audited (2026-10-08) |
-| C — Routing & Approval | 3 | 2 | 0 | 0 | Task execution solid; workflow routes authorized (DRIFT-05); routing **blocked for non-admins** by the RBAC seed (DRIFT-14) |
+| C — Routing & Approval | 2 | 3 | 0 | 0 | Task execution solid; workflow routes authorized (DRIFT-05); ~~routing **blocked for non-admins** by the RBAC seed~~ routing works on the live tenant; the seed lacks `workflow:view` for non-admins, so a fresh database would block it (DRIFT-14, re-tested 2026-10-16) |
 | D — Version & Custody | 2 | 1 | 0 | 0 | Strongest area of the product |
-| E — Access Control | 1 | 3 | 0 | 0 | Well designed; under-enforced on reads |
+| E — Access Control | 2 | 3 | 0 | 0 | Well designed; under-enforced on reads; folder-level restriction live (E5, 2026-11-04) |
 | F — Oversight & SLA | 3 | 1 | 0 | 0 | Workload, ageing and the instance monitor all on real read models; SLA warnings and breaches notify (in code, DRIFT-10) |
 | G — Executive Reporting | 0 | 3 | 0 | 0 | On server aggregation endpoints (DRIFT-07); no PDF export or forecasting |
-| H — Audit & Compliance | 0 | 1 | 1 | 1 | Audit trail real (H1 🟨, 2026-10-15); findings mock; SoD not built |
+| H — Audit & Compliance | 0 | 2 | 0 | 1 | Audit trail real (H1 🟨, 2026-10-15); control exceptions live, two gaps (H4 🟨); findings not built (H2 ⬜); SoD dropped from scope (2026-10-21) |
 | I — Tenant Admin | 1 | 1 | 2 | 0 | Structure real; policy/branding mock |
 | J — Circulars & Notifications | 2 | 1 | 0 | 0 | Circulars live (confirmed 2026-10-09); notifications emitted from real events (in code, DRIFT-10), not yet clicked through |
 | K — Platform Ops | 0 | 0 | 5 | 0 | **Entirely mock** by design (Phase 2) |
-| **Total** | **15** | **17** | **8** | **2** | 42 functional stories |
+| **Total** | **15** | **20** | **7** | **2** | 44 functional stories |
 
-*(2026-10-15: H1 moved 🟥 → 🟨, so Partial 16 → 17 and Mock 9 → 8. Totals re-tallied from
-the story headings, not carried forward.)*
+*(2026-10-15: H1 moved 🟥 → 🟨, so Partial 16 → 17 and Mock 9 → 8. 2026-10-19: C2 moved
+✅ → 🟨 (no urgency ordering), so Done 15 → 14 and Partial 17 → 18. 2026-10-21: H3 removed
+from scope, so Not built 2 → 1 and 42 → 41 stories. 2026-10-29: H4 added 🟨 and H2 🟥 → ⬜,
+so Partial 18 → 19, Mock 8 → 7, Not built 1 → 2 and 41 → 42 stories. 2026-11-04: E5 added ✅,
+so Done 14 → 15 and 42 → 43 stories. 2026-11-09: A5 added ⬜ (backend only, PR #67), so Not
+built 2 → 3 and 43 → 44 stories. 2026-11-10: A5 moved ⬜ → 🟨 (ticket 04), so Partial 19 → 20
+and Not built 3 → 2. Totals re-tallied from the story headings, not carried
+forward.)*
 
 **The honest one-paragraph summary (revised 2026-10-15):** the *document* half of this EDMS
 — capture, filing, versioning, checkout, classification, search, task execution and
 approval — is genuinely built and mostly works. Audit, notifications and circulars have
 since moved onto real backends. What is still a UI over fixture data is policies (except
-the SLA tab), findings, branding and platform operations. The one defect that still sits
+the SLA tab), branding and platform operations *(findings gave way to control exceptions,
+2026-10-29)*. ~~The one defect that still sits
 across the seam is **DRIFT-14**: the roles that route documents cannot list workflow
-definitions, because the RBAC seed grants `workflow:view` only to the two admin roles.
+definitions, because the RBAC seed grants `workflow:view` only to the two admin roles.~~
+*Re-tested 2026-10-16:* DRIFT-14 doesn't affect the live tenant, whose roles still hold
+`workflow:view:global`; it is a seed gap that a freshly seeded database would hit.
 
 *Superseded (written 2026-08-29):* "Two defects … **workflow routes have no authorization at
 all**, and **the audit trail … has never recorded a single event.**" The first was fixed

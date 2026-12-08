@@ -6,7 +6,6 @@ import {
   useDownloadDocumentVersion,
   usePrintDocument,
 } from '@/apis/hooks/useDocuments';
-import { useConfidentialityPolicy } from '@/hooks/useConfidentialityPolicy';
 import { useConfidentialityClearance } from '@/hooks/useConfidentialityClearance';
 import { useRequestAccessPrompt } from '@/hooks/useRequestAccessPrompt';
 import { DocumentViewerPanel } from '@/components/documents/DocumentViewerPanel';
@@ -14,6 +13,7 @@ import { ConfBadge } from '@/components/ui/Badges';
 import { Icon } from '@/components/ui/Icons';
 import { Skeleton } from '@/components/common/Skeleton';
 import { documentFile } from '@/utils/documentFile';
+import { canDownloadVersion } from '@/apis/services/files.service';
 import type { DocumentAccessKind } from '@/types/models';
 
 export interface WorkflowDocumentViewerProps {
@@ -30,7 +30,6 @@ export interface WorkflowDocumentViewerProps {
   requestKinds?: DocumentAccessKind[];
   requestChecked?: DocumentAccessKind[];
   viewerId: string;
-  viewerName: string;
 }
 
 /**
@@ -51,12 +50,10 @@ export function WorkflowDocumentViewer({
   requestKinds = ['view'],
   requestChecked,
   viewerId,
-  viewerName,
 }: WorkflowDocumentViewerProps) {
   const [zoom, setZoom] = useState(1);
   // An empty id disables the query: a Restricted document is never fetched.
   const { data: doc, isLoading, error } = useDocument(restricted ? '' : documentId);
-  const { policyFor } = useConfidentialityPolicy();
   const { allows } = useConfidentialityClearance();
   const downloadVersion = useDownloadDocumentVersion();
   const printDocument = usePrintDocument();
@@ -130,7 +127,6 @@ export function WorkflowDocumentViewer({
   }
 
   const { rawFileKey, fileUrl, fileMimeType } = documentFile(doc);
-  const policy = policyFor(doc.confidentiality);
   const currentVersionId = doc.currentVersionId;
   const lockedByOther = !!doc.isCheckedOut && doc.checkoutLock?.lockedBy !== viewerId;
 
@@ -141,23 +137,17 @@ export function WorkflowDocumentViewer({
       fileUrl={fileUrl}
       rawFileKey={rawFileKey}
       fileMimeType={fileMimeType}
-      showWatermark={policy.watermark}
-      watermarkText={`${doc.confidentiality} · ${viewerName}`}
       zoom={zoom}
       onZoomChange={setZoom}
       signatures={[]}
       sealed={false}
       lockedByOther={lockedByOther}
       onSignatureFieldClick={() => {}}
-      getSignerName={() => 'User'}
-      canDownload={allows(doc, 'download')}
+      canDownload={canDownloadVersion(doc.currentVersion)}
       onDownload={
         currentVersionId
-          ? () => {
-              const tab = window.open('', '_blank');
-              if (tab) tab.opener = null;
-              downloadVersion.mutate({ id: doc.id, versionId: currentVersionId, tab });
-            }
+          ? () =>
+              downloadVersion.mutate({ id: doc.id, versionId: currentVersionId, title: doc.title })
           : undefined
       }
       canPrint={allows(doc, 'print')}

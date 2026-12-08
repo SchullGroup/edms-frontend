@@ -2,11 +2,12 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { UPLOAD_ACCEPT, UPLOAD_TYPES_LABEL, resolveUploadMimeType } from '@/constants/uploadTypes';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useUIStore } from '@/store/useUIStore';
 import { Icon } from '@/components/ui/Icons';
 import { useRouteToWorkflow } from '@/hooks/useRouteToWorkflow';
 import { DOCUMENT_TYPES } from '@/constants/documentTypes';
+import { WORKSTREAMS } from '@/constants/documentWorkstreams';
 import type { UploadDocumentRequest } from '@/types/models';
 
 type FileStatus = 'uploading' | 'processing' | 'ready' | 'filed' | 'discarded';
@@ -29,6 +30,7 @@ interface BatchDefaults {
   folderId?: string;
   confidentiality?: string;
   urgency?: string;
+  workstream?: string;
 }
 
 /** What a card hands the page so "File all" can file it alongside the others. */
@@ -162,7 +164,9 @@ export default function UploadCapturePage() {
           filed += docs.length;
         } catch (err: any) {
           notFiled += chunk.length;
-          const message = err?.response?.data?.message || err?.message || 'Filing failed';
+          const message = explainFolderError(
+            err?.response?.data?.message || err?.message || 'Filing failed',
+          );
           chunk.forEach((c) => c.handle.fail(message));
         }
       }
@@ -314,7 +318,12 @@ import { MetadataFieldInput } from '@/components/documents/MetadataFieldInput';
 import { useUploadMetadata } from '@/components/documents/useUploadMetadata';
 import { documentsService } from '@/apis/services/documents.service';
 import { CONF_LEVELS, URG_LEVELS } from '@/constants/documentLevels';
-import { foldersAsPaths } from '@/utils/folders';
+import {
+  explainFolderError,
+  folderOptionLabel,
+  foldersAsPaths,
+  restrictingFolder,
+} from '@/utils/folders';
 import { calculateChecksum } from '@/apis/services/s3.service';
 import { useMultipartUploader } from '@/apis/hooks/useMultipartUploader';
 
@@ -338,11 +347,12 @@ function BatchBar({
   const cabinets = cabinetsData?.data || [];
   const [cabinetId, setCabinetId] = useState('');
   const { data: folData, isLoading: foldersLoading } = useCabinetFolders(cabinetId || undefined);
-  const folders = folData?.data || [];
+  const folders = folData || [];
   const [folderId, setFolderId] = useState('');
   const [confidentiality, setConfidentiality] = useState('');
   const [urgency, setUrgency] = useState('');
-  const nothingChosen = !cabinetId && !confidentiality && !urgency;
+  const [workstream, setWorkstream] = useState('');
+  const nothingChosen = !cabinetId && !confidentiality && !urgency && !workstream;
 
   return (
     <div className="idu-card mt-4">
@@ -355,7 +365,7 @@ function BatchBar({
         <span className="caption">Set fields for all of them at once, then file together.</span>
       </div>
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end mb-4 [&_.field]:mb-0!">
+        <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-4 items-end mb-4 [&_.field]:mb-0!">
           <div className="field">
             <label>Cabinet</label>
             <select
@@ -391,7 +401,7 @@ function BatchBar({
               </option>
               {foldersAsPaths(folders).map((f: any) => (
                 <option key={f.id} value={f.id}>
-                  {f.path}
+                  {folderOptionLabel(folders, f)}
                 </option>
               ))}
             </select>
@@ -422,6 +432,21 @@ function BatchBar({
               ))}
             </select>
           </div>
+          <div className="field">
+            <label>Workstream</label>
+            <select
+              className="input"
+              value={workstream}
+              onChange={(e) => setWorkstream(e.target.value)}
+            >
+              <option value="">Keep each file&rsquo;s</option>
+              {WORKSTREAMS.map((w) => (
+                <option key={w.value} value={w.value}>
+                  {w.label}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="flex gap-2" style={{ justifyContent: 'flex-end' }}>
           <button
@@ -433,6 +458,7 @@ function BatchBar({
                 folderId: folderId || undefined,
                 confidentiality: confidentiality || undefined,
                 urgency: urgency || undefined,
+                workstream: workstream || undefined,
               })
             }
           >
@@ -470,10 +496,12 @@ function IDUCard({
 
   const [title, setTitle] = useState(file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]/g, ' '));
   const [type, setType] = useState('');
-  const [selCab, setSelCab] = useState('');
+  // "Upload here" in the Cabinet Browser links with `?cab=` and `?folder=` as the starting place.
+  const searchParams = useSearchParams();
+  const [selCab, setSelCab] = useState(searchParams?.get('cab') ?? '');
   const { data: folData, isLoading: foldersLoading } = useCabinetFolders(selCab);
-  const folders = folData?.data || [];
-  const [selFol, setSelFol] = useState('');
+  const folders = folData || [];
+  const [selFol, setSelFol] = useState(searchParams?.get('folder') ?? '');
 
   // Update selCab to valid initial value if cabinets data loads
   useEffect(() => {
@@ -510,6 +538,7 @@ function IDUCard({
 
   const [conf, setConf] = useState('internal');
   const [urg, setUrg] = useState('normal');
+  const [workstream, setWorkstream] = useState('');
   const [showErr, setShowErr] = useState(false);
   // The file's place in storage once uploaded, so a failed filing can be
   // retried without uploading it again.
@@ -548,6 +577,7 @@ function IDUCard({
       folderId: selFol,
       confidentiality: conf as UploadDocumentRequest['confidentiality'],
       urgency: urg as UploadDocumentRequest['urgency'],
+      workstream: (workstream || undefined) as UploadDocumentRequest['workstream'],
       fileUrl: uploaded.current.fileUrl,
       mimeType: resolveUploadMimeType(file.file) ?? file.file.type,
       fileSize: file.file.size,
@@ -569,6 +599,7 @@ function IDUCard({
     }
     if (defaults.confidentiality) setConf(defaults.confidentiality);
     if (defaults.urgency) setUrg(defaults.urgency);
+    if (defaults.workstream) setWorkstream(defaults.workstream);
   };
 
   // Hand the page a stable handle whose methods always see this render's state.
@@ -596,7 +627,9 @@ function IDUCard({
       const wasAborted = err?.message === 'Upload aborted';
       const message = wasAborted
         ? 'Upload canceled'
-        : err?.response?.data?.message || err?.message || 'Failed to upload document';
+        : explainFolderError(
+            err?.response?.data?.message || err?.message || 'Failed to upload document',
+          );
       fail(message);
       addToast(message, wasAborted ? 'info' : 'error');
     }
@@ -683,7 +716,7 @@ function IDUCard({
               </option>
               {foldersAsPaths(folders).map((f: any) => (
                 <option key={f.id} value={f.id}>
-                  {f.path}
+                  {folderOptionLabel(folders, f)}
                 </option>
               ))}
             </select>
@@ -692,6 +725,10 @@ function IDUCard({
                 {folders.length || foldersLoading
                   ? 'Choose a folder before filing.'
                   : 'This cabinet has no folders yet — create one before filing here.'}
+              </div>
+            ) : selFol && restrictingFolder(folders, selFol) ? (
+              <div className="help">
+                This folder has its own access list. Filing works only if it gives you Upload.
               </div>
             ) : (
               <div className="help">Documents must be filed into a folder, not a cabinet root.</div>
@@ -708,7 +745,7 @@ function IDUCard({
                 </option>
               ))}
             </select>
-            <div className="help">Drives watermarking, download and print behaviour.</div>
+            <div className="help">Drives download and print behaviour.</div>
           </div>
           <div className="field">
             <label>
@@ -722,12 +759,28 @@ function IDUCard({
               ))}
             </select>
           </div>
+          <div className="field">
+            <label>Workstream</label>
+            <select
+              className="input"
+              value={workstream}
+              onChange={(e) => setWorkstream(e.target.value)}
+            >
+              <option value="">None</option>
+              {WORKSTREAMS.map((w) => (
+                <option key={w.value} value={w.value}>
+                  {w.label}
+                </option>
+              ))}
+            </select>
+            <div className="help">The line of work it belongs to, for data-room search.</div>
+          </div>
         </div>
 
         {meta.fields.length > 0 && (
           <div className="mb-4">
             <div className="caption" style={{ fontWeight: 700, marginBottom: '6px' }}>
-              CABINET METADATA
+              FILING DETAILS
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start [&_.field]:mb-0!">
               {meta.fields.map((f) => {

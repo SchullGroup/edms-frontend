@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, use } from 'react';
 import { useRouter } from 'next/navigation';
-import { useStore, cabById, userById } from '@/store/useStore';
+import { useStore, cabById } from '@/store/useStore';
 import { useUIStore } from '@/store/useUIStore';
 import {
   useDocument,
@@ -14,7 +14,6 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { scopeAtLeast } from '@/lib/permissions';
 import { cabinetAllows, useMyCabinetAccess } from '@/components/cabinets/cabinetAccess';
 import { useRequestAccessPrompt } from '@/hooks/useRequestAccessPrompt';
-import { useConfidentialityPolicy } from '@/hooks/useConfidentialityPolicy';
 import { useConfidentialityClearance } from '@/hooks/useConfidentialityClearance';
 import { useCabinets } from '@/apis/hooks/useCabinets';
 import {
@@ -23,18 +22,20 @@ import {
   usePrintDocument,
 } from '@/apis/hooks/useDocuments';
 import { useCabinetFolders } from '@/apis/hooks/useFolders';
-import { useAllUsers } from '@/apis/hooks/useUsers';
-import { useCreateAuditLog } from '@/apis/hooks/useAudit';
 import { useWorkflowInstances } from '@/apis/hooks/useWorkflowInstances';
 import { useRouteToWorkflow } from '@/hooks/useRouteToWorkflow';
 import { Icon } from '@/components/ui/Icons';
 import { StatusBadge, UrgBadge, ConfBadge } from '@/components/ui/Badges';
 import { fmtDateTime, fmtDate } from '@/utils/helpers';
 import { documentFile } from '@/utils/documentFile';
+import { canDownloadVersion } from '@/apis/services/files.service';
 import { DocumentViewerPanel } from '@/components/documents/DocumentViewerPanel';
 import { DocumentDetailsPanel } from '@/components/documents/DocumentDetailsPanel';
 import { DocumentVersionsPanel } from '@/components/documents/DocumentVersionsPanel';
 import { DocumentSummaryPanel } from '@/components/documents/DocumentSummaryPanel';
+import { DocumentHistoryPanel } from '@/components/documents/DocumentHistoryPanel';
+import { DocumentViewTimePanel } from '@/components/documents/DocumentViewTimePanel';
+import { useDocumentViewSession } from '@/hooks/useDocumentViewSession';
 import type { DocumentWithUiExtras, DocumentSignatureFieldUI } from '@/components/documents/types';
 import type { WorkflowInstanceStatus } from '@/types/models';
 import { Skeleton, SkeletonText } from '@/components/common/Skeleton';
@@ -64,14 +65,10 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
   const { setPageTitle, openModal, closeModal, openConfirm, addToast } = useUIStore();
 
   const { data: cabinetsData, isLoading: isLoadingCabs } = useCabinets();
-  const { data: usersData, isLoading: isLoadingUsers } = useAllUsers();
-  const { policyFor, isLoading: isLoadingPolicies } = useConfidentialityPolicy();
   const cabinets = cabinetsData?.data || [];
-  const users = usersData?.items || [];
 
   const { can, scopeFor } = usePermissions();
   const archiveDocument = useArchiveDocument();
-  const createAuditLog = useCreateAuditLog();
   const { allows } = useConfidentialityClearance();
   const downloadVersion = useDownloadDocumentVersion();
   const exportDocument = useExportDocument();
@@ -90,6 +87,8 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
   // A document outside the caller's confidentiality clearance 403s (code
   // `FORBIDDEN`) rather than 404ing — its own state below, not "not found".
   const accessDenied = (docError as any)?.response?.status === 403;
+  // Time on the open document, for the viewing-time report; only once it loaded.
+  useDocumentViewSession(rawDoc?.id);
 
   // `comments`/`signatures`/`sealed`/`legalHold` are not `Document` fields on
   // the real API, and stay empty/false shims for the viewer's overlay props.
@@ -136,7 +135,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
 
   const { data: activeCabFoldersData } = useCabinetFolders(doc?.cabinetId);
   const folderLabel = doc?.folderId
-    ? folderPathLabel(activeCabFoldersData?.data || [], doc.folderId)
+    ? folderPathLabel(activeCabFoldersData || [], doc.folderId)
     : '';
 
   useEffect(() => {
@@ -155,7 +154,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
     }
   }, [me?.id, doc?.id, doc?.title, recordDocumentView]);
 
-  if (isLoading || isLoadingCabs || isLoadingUsers || isLoadingPolicies) {
+  if (isLoading || isLoadingCabs) {
     return <DocumentDetailSkeleton />;
   }
 
@@ -197,10 +196,12 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
   }
 
   const { rawFileKey, fileUrl, fileMimeType } = documentFile(doc);
-  // Watermarking still comes from the (mock) policy table. Download follows the
-  // caller's `document:download` permission and clearance, as the API does.
-  const confPolicy = policyFor(doc.confidentiality);
-  const canDownload = allows(doc, 'download');
+  // Download follows the links the backend issued this viewer; without a file,
+  // `document:download` decides (text stub).
+  const canDownload = doc.currentVersion?.fileUrl
+    ? canDownloadVersion(doc.currentVersion)
+    : allows(doc, 'download');
+  const canDownloadOriginal = !!doc.currentVersion?.originalUrl;
   const canExport = allows(doc, 'export');
   const canPrint = allows(doc, 'print');
 
@@ -226,10 +227,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
         myDepartmentId === cabinetDepartmentId));
   const eff =
     doc.status === 'closed' ? 'Closed' : doc.status === 'in_progress' ? 'In Progress' : 'Pending';
-  const lockHolderName =
-    doc.checkoutLock?.locker?.name ||
-    userById(users, doc.checkoutLock?.lockedBy)?.name ||
-    'another user';
+  const lockHolderName = doc.checkoutLock?.locker?.name || 'another user';
 
   const routeThisDocument = () =>
     routeDocuments([{ id: doc.id, title: doc.title, createdBy: doc.createdBy }]);
@@ -242,17 +240,13 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
       return;
     }
     if (fileUrl && doc.currentVersionId) {
-      // Through the version endpoint, which checks permission and logs the
-      // download. The tab opens now; a later one would be blocked as a popup.
-      const tab = window.open('', '_blank');
-      if (tab) tab.opener = null;
-      downloadVersion.mutate({ id: doc.id, versionId: doc.currentVersionId, tab });
+      // Through the version endpoint, which checks permission and logs the download.
+      downloadVersion.mutate({ id: doc.id, versionId: doc.currentVersionId, title: doc.title });
       return;
     }
     const a = document.createElement('a');
     if (fileUrl) {
-      // Real pre-signed URL — the `download` hint is honoured same-origin and
-      // ignored cross-origin (S3), where the tab opens the file instead.
+      // A fixture URL in `fileKey`, not an API file link.
       a.href = fileUrl;
       a.rel = 'noreferrer';
       a.target = '_blank';
@@ -274,11 +268,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
 
   // `GET /documents/:id/export`: checks `document:export` and records the export
   // in the audit trail, then hands back a fresh link to the file.
-  const actExport = () => {
-    const tab = window.open('', '_blank');
-    if (tab) tab.opener = null;
-    exportDocument.mutate({ id: doc.id, tab });
-  };
+  const actExport = () => exportDocument.mutate({ id: doc.id });
 
   const actCheckout = () => {
     let returnAt = '';
@@ -310,14 +300,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
                 id: doc.id,
                 expectedReturnAt: returnAt ? new Date(returnAt).toISOString() : undefined,
               })
-              .then(() => {
-                createAuditLog.mutate({
-                  action: 'CHECKOUT',
-                  target: doc.id,
-                  detail: 'Checked out for editing',
-                });
-                closeModal();
-              })
+              .then(() => closeModal())
               .catch(() => false),
         },
       ],
@@ -333,9 +316,6 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
       onConfirm: () =>
         checkinDocument
           .mutateAsync(doc.id)
-          .then(() => {
-            createAuditLog.mutate({ action: 'CHECKIN', target: doc.id, detail: 'Checked in' });
-          })
           .catch(() => {
             /* hook surfaces the error toast */
           }),
@@ -351,13 +331,6 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
       onConfirm: () =>
         checkinDocument
           .mutateAsync(doc.id)
-          .then(() => {
-            createAuditLog.mutate({
-              action: 'CHECKIN',
-              target: doc.id,
-              detail: `Force checked in (overdue lock held by ${lockHolderName})`,
-            });
-          })
           .catch(() => {
             /* hook surfaces the error toast */
           }),
@@ -374,10 +347,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
       onConfirm: () =>
         archiveDocument
           .mutateAsync(doc.id)
-          .then(() => {
-            createAuditLog.mutate({ action: 'ARCHIVE', target: doc.id, detail: doc.title });
-            router.push('/staff/cabinets');
-          })
+          .then(() => router.push('/staff/cabinets'))
           .catch(() => false),
     });
 
@@ -391,7 +361,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
         </a>{' '}
         <span className="sep">›</span>
         <span>{folderLabel}</span> <span className="sep">›</span>
-        <span className="cur">{doc.id.toUpperCase()}</span>
+        <span className="cur">{doc.referenceNumber ?? doc.id.toUpperCase()}</span>
       </div>
 
       <div className="page-head">
@@ -404,7 +374,13 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
             <ConfBadge level={doc.confidentiality} />
             <UrgBadge level={doc.urgency} />
             <span className="caption" style={{ alignSelf: 'center' }}>
-              v{doc.currentVersion?.versionNumber ?? 1} · {fmtDate(doc.createdAt)}
+              {[
+                doc.referenceNumber,
+                `v${doc.currentVersion?.versionNumber ?? 1}`,
+                fmtDate(doc.createdAt),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           </div>
         </div>
@@ -425,11 +401,32 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
           onClick={actDownload}
           disabled={!canDownload || downloadVersion.isPending}
           title={
-            canDownload ? 'Download a copy' : "You don't have permission to download this document"
+            canDownload
+              ? 'Download a watermarked copy'
+              : doc.currentVersion?.downloadUrl
+                ? 'Only the original of this file type can be downloaded'
+                : "You don't have permission to download this document"
           }
         >
           <Icon name="download" size={14} /> Download
         </button>
+        {canDownloadOriginal && doc.currentVersionId && (
+          <button
+            className="btn btn-secondary"
+            onClick={() =>
+              downloadVersion.mutate({
+                id: doc.id,
+                versionId: doc.currentVersionId as string,
+                title: doc.title,
+                original: true,
+              })
+            }
+            disabled={downloadVersion.isPending}
+            title="Download the original file, without a watermark (recorded in the audit trail)"
+          >
+            <Icon name="download" size={14} /> Download original
+          </button>
+        )}
         {canExport && (
           <button
             className="btn btn-secondary"
@@ -504,7 +501,7 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
             disabled={doc.legalHold || archiveDocument.isPending}
             onClick={actArchive}
           >
-            <Icon name="redact" size={14} /> Archive
+            <Icon name="archive" size={14} /> Archive
           </button>
         )}
       </div>
@@ -544,17 +541,15 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
           fileUrl={fileUrl}
           rawFileKey={rawFileKey}
           fileMimeType={fileMimeType}
-          showWatermark={confPolicy.watermark}
-          watermarkText={`${doc.confidentiality} · ${me.name}`}
           zoom={zoom}
           onZoomChange={setZoom}
           signatures={doc.signatures}
           sealed={doc.sealed}
           lockedByOther={lockedByOther}
           onSignatureFieldClick={() => {}}
-          getSignerName={(userId) => userById(users, userId)?.name || 'User'}
           canDownload={canDownload}
           onDownload={actDownload}
+          hideDownloadButton
           canPrint={canPrint}
           ocrText={doc.currentVersion?.ocrText}
           ocrStatus={doc.currentVersion?.ocrStatus}
@@ -569,10 +564,12 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
         <div className="flex flex-col gap-4">
           <DocumentDetailsPanel
             documentId={doc.id}
+            referenceNumber={doc.referenceNumber}
             documentType={doc.documentType}
+            workstream={doc.workstream}
             cabinetId={doc.cabinetId}
             createdBy={doc.createdBy}
-            ownerName={userById(users, doc.createdBy)?.name || 'System'}
+            ownerName={doc.creator?.name || 'Unknown user'}
             createdAtLabel={fmtDateTime(doc.createdAt)}
             metadata={doc.metadata || []}
             canEditMetadata={
@@ -597,9 +594,9 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
               workflow is running. */}
           <DocumentVersionsPanel
             documentId={doc.id}
+            documentTitle={doc.title}
             currentVersionId={doc.currentVersionId}
             canView={can('document_version', 'view')}
-            canDownload={canDownload}
             canEdit={
               can('document_version', 'restore') &&
               !lockedByOther &&
@@ -607,8 +604,17 @@ export default function DocumentDetail({ params }: { params: Promise<{ id: strin
               !inHiddenWorkflow
             }
             canUploadVersion={false}
-            getUploaderName={(userId) => userById(users, userId)?.name || 'User'}
           />
+
+          <DocumentHistoryPanel
+            documentId={doc.id}
+            cabinetId={doc.cabinetId}
+            canViewVersions={can('document_version', 'view')}
+          />
+
+          {can('audit', 'view') && (
+            <DocumentViewTimePanel documentId={doc.id} documentTitle={doc.title} />
+          )}
 
           <div className="card">
             <div className="card-head">

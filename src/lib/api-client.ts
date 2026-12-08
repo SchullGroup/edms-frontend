@@ -1,6 +1,7 @@
 import axios, { AxiosResponse, AxiosError } from 'axios';
 import Cookies from 'js-cookie';
 import { useUIStore } from '@/store/useUIStore';
+import { sessionEndReasonFrom, type SessionEndReason } from '@/lib/sessionEnd';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -101,6 +102,33 @@ export function refreshAccessToken(): Promise<string> {
   return _refreshPromise;
 }
 
+/** Backend 401 codes for a wrong secret or an expired sign-in challenge, not a dead token. */
+const WRONG_SECRET_CODES = new Set([
+  'INVALID_CREDENTIALS',
+  'INVALID_MFA_CODE',
+  'MFA_CHALLENGE_INVALID',
+  'MFA_SETUP_TOKEN_INVALID',
+  'MFA_SETUP_SESSION_INVALID',
+]);
+
+/** Why the backend ended this session, when it's a security change rather than plain expiry. */
+export const sessionEndReason = (error: any): SessionEndReason | null =>
+  sessionEndReasonFrom(error?.response?.status, error?.response?.data);
+
+let accessRestrictedShownAt = 0;
+
+/** An IP or country rule turned this network away; every call fails alike, so say it once a while. */
+function notifyAccessRestricted() {
+  if (typeof window === 'undefined' || Date.now() - accessRestrictedShownAt < 30_000) return;
+  accessRestrictedShownAt = Date.now();
+  useUIStore
+    .getState()
+    .addToast(
+      "Your organisation's access rules block this network or location. Ask an administrator.",
+      'error',
+    );
+}
+
 export const apiClient = axios.create({
   baseURL: `${API_URL}/api/v1`,
   headers: {
@@ -130,7 +158,10 @@ apiClient.interceptors.response.use(
   async (error: AxiosError<any>) => {
     const originalRequest = error.config as any;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    // A wrong password or MFA code is also a 401, but the session is fine. Retrying
+    // would also count a wrong code twice towards the backend's 5-try lockout.
+    const notSessionFailure = WRONG_SECRET_CODES.has(error.response?.data?.code);
+    if (error.response?.status === 401 && !originalRequest._retry && !notSessionFailure) {
       // Captured before joining/starting a refresh — if a login or logout
       // happens while this 401 is being handled, the eventual outcome no
       // longer says anything about whether the *current* session is valid.
@@ -196,7 +227,9 @@ apiClient.interceptors.response.use(
           // explanation mid-task. The modal owns the actual teardown
           // (`performLogout`) once they act on it or dismiss it.
           if (typeof window !== 'undefined') {
-            useUIStore.getState().setSessionExpired(true);
+            useUIStore
+              .getState()
+              .setSessionExpired(true, sessionEndReason(refreshError) ?? 'expired');
           }
         }
         // Network error / timeout / 5xx reaching the refresh endpoint falls
@@ -218,6 +251,13 @@ apiClient.interceptors.response.use(
       }
     }
 
+    if (error.response?.status === 403 && error.response.data?.code === 'ACCESS_RESTRICTED') {
+      notifyAccessRestricted();
+    }
+    // Every call 403s until they set MFA up, which only happens at sign-in.
+    if (sessionEndReason(error) === 'mfa-setup' && typeof window !== 'undefined') {
+      useUIStore.getState().setSessionExpired(true, 'mfa-setup');
+    }
     return Promise.reject(error);
   },
 );

@@ -60,6 +60,12 @@ export const routeConfig: RouteRule[] = [
     anyPermissions: ['task:view'],
   },
   {
+    // Dashboard tile drill-down: workflows by status, plus overdue tasks.
+    path: '/staff/workflows',
+    matchType: 'prefix',
+    anyPermissions: ['workflow_instance:view', 'task:view'],
+  },
+  {
     path: '/staff/cabinets',
     matchType: 'prefix',
     // Sidebar requires department-or-global scope; route rules aren't scope-aware.
@@ -158,6 +164,30 @@ export const routeConfig: RouteRule[] = [
     matchType: 'prefix',
     anyPermissions: ['document_access_request:view'],
   },
+  // IP and country rules: each page gated on what its API checks. Ahead of `/admin`,
+  // so the platform admin (who holds `access_rule:*` but no admin-qualifying key) gets in.
+  {
+    path: '/admin/access-rules/new',
+    matchType: 'prefix',
+    anyPermissions: ['access_rule:create'],
+  },
+  {
+    path: '/admin/access-rules',
+    matchType: 'prefix',
+    anyPermissions: ['access_rule:view'],
+  },
+  // User groups: read with `workflow:view`, created with `workflow:create`. The edit
+  // page checks creator-or-global itself (the path has an id in the middle).
+  {
+    path: '/admin/user-groups/new',
+    matchType: 'prefix',
+    anyPermissions: ['workflow:create'],
+  },
+  {
+    path: '/admin/user-groups',
+    matchType: 'prefix',
+    anyPermissions: ['workflow:view'],
+  },
   // Role-gated, not permission-gated — per an explicit call: stays scoped to the
   // role it was built for (client_admin) rather than opening up to any custom
   // role that happens to hold an admin-qualifying permission. Same exception
@@ -237,11 +267,6 @@ export const routeConfig: RouteRule[] = [
     anyPermissions: [{ resource: 'task', action: 'view', minScope: 'department' }],
   },
   {
-    path: '/supervisor/exceptions',
-    matchType: 'prefix',
-    anyPermissions: ['workflow_instance:view'],
-  },
-  {
     path: '/supervisor',
     matchType: 'prefix',
     anyPermissions: ['task:view', 'workflow_instance:view'],
@@ -263,11 +288,32 @@ export const routeConfig: RouteRule[] = [
     anyPermissions: ['circular:view'],
   },
 
+  // Control exceptions, shared by the auditor and management. Raising needs `create`;
+  // the edit/report/respond buttons check their own permission on the page.
+  {
+    path: '/control-exceptions/new',
+    matchType: 'prefix',
+    anyPermissions: ['control_exception:create'],
+  },
+  {
+    path: '/control-exceptions',
+    matchType: 'prefix',
+    anyPermissions: ['control_exception:view'],
+  },
+
   // 4. Global authenticated paths (no gate = any authenticated user)
+  // Mass indexing: before `/search`, which would otherwise match it ungated.
+  {
+    path: '/search/mass-index',
+    matchType: 'prefix',
+    anyPermissions: ['document_metadata:edit'],
+  },
   { path: '/search', matchType: 'prefix' },
   // The recipient inbox: being sent a circular is the grant, so no permission.
   { path: '/circulars', matchType: 'prefix' },
   { path: '/notifications', matchType: 'prefix' },
+  // The signed-in user's own settings (two-step sign-in).
+  { path: '/account', matchType: 'prefix' },
   { path: '/delegations', matchType: 'prefix' },
   { path: '/doc', matchType: 'prefix' }, // viewing a document
   {

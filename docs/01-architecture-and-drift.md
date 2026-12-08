@@ -46,7 +46,7 @@ regression that this scan's earlier passes never tested for:
 | Finding | Change | Where |
 |---|---|---|
 | **DRIFT-16 (new)** — frontend route guard referenced permission keys no backend role can ever hold | ✅ **Resolved (frontend, 2026-09-21)** — real supervisors and management users were being redirected to `/unauthorized` by the app's own guard | [§4](#4-authorization-four-independent-layers) |
-| DRIFT-14 — workflow definitions unreadable by the roles that route documents | 🔄 **Re-diagnosed** — the hardcoded role list is gone, but the RBAC seed data that replaced it has the same gap. **Owner: Backend**, unchanged | [§4](#4-authorization-four-independent-layers) |
+| DRIFT-14 — workflow definitions unreadable by the roles that route documents | 🔄 **Re-diagnosed** — the hardcoded role list is gone, but the RBAC seed data that replaced it has the same gap. **Owner: Backend**, unchanged *(→ 🟠 latent 2026-10-16: the live tenant holds the grant; only the seed lacks it)* | [§4](#4-authorization-four-independent-layers) |
 | DRIFT-10 — nothing ever called `notifyUser` | ✅ **RESOLVED** — task assignment, reassignment, delegation, access-request grant/deny and SLA warning/breach all notify now | [§7](#7-the-complete-api-drift-matrix) |
 | DRIFT-07 — client-side aggregation via `fetchAllPages` | ✅ **RESOLVED (frontend)** — the four management dashboards and Performance Overview now read the server aggregation endpoints directly; `useAllTasks`/`useAllWorkflowInstances` and `tasksService.getAllPages` deleted as dead code | [§6](#6-state-architecture-on-the-frontend) |
 | **New** — `auditor/trail` never stopped loading | ✅ **Resolved (frontend, 2026-09-21)** — an unmemoized `Date.now()` changed the query key every render | [§7](#7-the-complete-api-drift-matrix) |
@@ -54,6 +54,35 @@ regression that this scan's earlier passes never tested for:
 | Cabinet access-grant CRUD "has no UI" | ✅ **Corrected — already built.** `admin/cabinets` has a full "Access" card (grant modal, revoke button) wired to `useCabinetAccessGrants`/`useGrantCabinetAccess`/`useRevokeCabinetAccess`. The doc's claim was stale, not the product. | [§7](#7-the-complete-api-drift-matrix) |
 | **DRIFT-06 — retracted.** Live-verified 2026-09-21 against the deployed backend: OCR works. The "third-party gateway writes to a bucket Textract can't read" claim was never checked against a real document and was wrong — every real upload's `fileUrl` resolves to `env.S3_BUCKET`. One document out of eight was stuck at `ocrStatus: 'pending'` for 3 days — a real, narrower reliability gap, not the systemic break this doc previously asserted. | 🟡 **Re-diagnosed**, no backend fix built (the planned one would have solved a non-problem) | [§5](#5-the-document-storage-path-and-why-ocr-cannot-work) |
 | **Upload mechanism — the whole "what the code does" step 1 was describing dead code.** The chunked multipart uploader (`uploader.ts`/`useMultipartUploader.ts`) replaced the single-shot base64 flow on **2026-08-31** — two days after this doc's original 2026-08-29 write-up. Every revision since (both 2026-09-04 scans, 2026-09-18, 2026-09-21) kept describing the pre-08-31 mechanism; `s3.service.ts#uploadFile()` has had zero real callers this entire time. Found while checking whether the upload progress bar reflects real percentages (it does — real `XMLHttpRequest` byte progress per 5 MB part, not simulated) | ✅ **Corrected (frontend, 2026-09-21)** — no behavior changed, only the documentation | [§5](#5-the-document-storage-path-and-why-ocr-cannot-work) |
+
+> **Backend baseline 2026-11-25: `edms-backend` `origin/dev` `d184dd7` (PR #78), live.** It added the
+> five `/settings/watermark` routes (§7) and draws one centred diagonal mark in place of the repeated
+> pattern and footer. 184 → 189 routes, 20 router files. Earlier baseline:
+>
+> **Backend baseline 2026-11-23: `edms-backend` `origin/dev` `34a98d6` (PRs #76, #77), live.**
+> PR #76 added `GET`/`PATCH /user-groups/:groupId`, `assignedGroup` and `canAction` on tasks, and
+> group items in `bottlenecks-ageing` (BE-32). PR #77 added `search` on `GET /tasks` (BE-31),
+> `POST /users/import` + `GET /users/import/template`, and `mode` on `/documents/search` (semantic
+> search; returns nothing on live yet). 180 → 184 routes, 19 router files. Earlier baseline:
+>
+> **Backend baseline 2026-11-20: `edms-backend` `origin/dev` `b9c2d6c` (PR #75).** The route
+> count (§1) and the §7 drift matrix are current to it. PR #75 added user groups: 4 routes
+> (§7 "User groups") and a stage assignment, `group_id`. PR #74 (`bf6bf46`) changed no route or response:
+> it batches workflow routing writes and records a task's stage move once, not once per document. Other sections keep their own re-check
+> dates, and the 2026-10-16 note below is kept as written.
+
+> **Re-checked 2026-10-16** against `edms-backend` `origin/dev` (`a88f279`) and the live API,
+> signed in as the seeded `tjoel+…` test accounts. Three statements below were wrong:
+>
+> - **DRIFT-14 does not block the live tenant.** `staff_finance`, `supervisor_finance`,
+>   `management_ops` and `auditor` all hold `workflow:view:global`, and `GET /workflows`
+>   returns 200 for each — which is why staff routing worked in the 2026-10-08 test. The seed
+>   still lacks those rows, so a freshly seeded database would show the bug. Downgraded from
+>   🔴 Critical to 🟠 latent; see the DRIFT-14 section.
+> - **DRIFT-19 is resolved.** Deadlines in the task and workflow lists and the on-time
+>   endpoint (`GET /sla/outcomes/summary`) shipped in backend PR #50 (live 2026-10-13); §7
+>   already said so, but the register still listed them as missing.
+> - **DRIFT-10b re-confirmed live:** an unknown route returns a `text/html` 404.
 
 This document describes **what actually exists in the code today**, not the target design.
 Where the two systems disagree, the disagreement is named explicitly and marked with a
@@ -111,7 +140,7 @@ severity. Nothing here is aspirational — every claim is anchored to a file and
     ┌────────┘                       └──────────────────────────┐
     │ (a) axios → same-origin                                   │ (b) axios → cross-origin
     │     `/api/auth/*`                                         │     apiClient, baseURL
-    │     ONLY 3 routes                                         │     `${NEXT_PUBLIC_API_URL}/api/v1`
+    │     ONLY 5 routes                                         │     `${NEXT_PUBLIC_API_URL}/api/v1`
     ▼                                                           ▼
 ┌───────────────────────────────┐              ┌────────────────────────────────────────┐
 │ NEXT.JS ROUTE HANDLERS (BFF)  │              │  EXPRESS 5 BACKEND (edms-backend)      │
@@ -120,8 +149,10 @@ severity. Nothing here is aspirational — every claim is anchored to a file and
 │  POST /api/auth/login         │              │  POST /api/v1/auth/login    ✅          │
 │  POST /api/auth/refresh       │              │  POST /api/v1/auth/refresh  ✅          │
 │  POST /api/auth/logout        │              │  POST /api/v1/auth/logout   ❌ 404      │
-│                               │              │                                        │
-│  Sole responsibility:         │              │  134 routes over 11 modules (10-15)    │
+│  POST /api/auth/mfa/verify    │              │  POST /api/v1/auth/mfa/verify ✅        │
+│  POST /api/auth/mfa/setup/    │              │  POST /api/v1/auth/mfa/setup/confirm ✅ │
+│       confirm                 │              │                                        │
+│  Sole responsibility:         │              │  189 routes over 20 modules (11-25)    │
 │  hold `refreshToken` in an    │              │  ┌──────────────────────────────────┐  │
 │  HttpOnly cookie so JS never  │              │  │ Router → Controller → Service →  │  │
 │  sees it.                     │              │  │ Repository → PrismaClient        │  │
@@ -134,6 +165,7 @@ severity. Nothing here is aspirational — every claim is anchored to a file and
                                                │      • ocr (AWS Textract)              │
                                                │      • search-index (tsvector)         │
                                                │      • sla-breach (every 5 min)        │
+                                               │      • delegation-reconcile (5 min)    │
                                                └────────────────────────────────────────┘
 
                      ┌──────────────────────────────────────────┐
@@ -151,9 +183,9 @@ severity. Nothing here is aspirational — every claim is anchored to a file and
 
 | Deployable | Path | Runtime | Port (dev) | Notes |
 |---|---|---|---|---|
-| Web app | `EDMS-FRONTEND` | Next.js 16.2.10 / Node | 3000 | App Router, `(app)` route group, 58 pages (54 authed + 4 public: `/`, `/forgot-password`, `/set-password`, `/user-stories`) — re-counted 2026-10-15, was 46 |
-| API | `edms-backend` | Express 5.2 / Node | 3001 (`PORT` in `.env`) | 134 routes over 11 router files — re-counted 2026-10-15, was 90. Swagger at `/api-docs` |
-| Worker | `edms-backend` | `node dist/worker.js` | — | Separate process; OCR + search + SLA |
+| Web app | `EDMS-FRONTEND` | Next.js 16.2.10 / Node | 3000 | App Router, `(app)` route group, 64 pages (60 authed + 4 public: `/`, `/forgot-password`, `/set-password`, `/user-stories`) — re-counted 2026-10-29 (+5: the `/control-exceptions` pages); 59 on 2026-10-20, 58 on 2026-10-15, 46 before |
+| API | `edms-backend` | Express 5.2 / Node | 3001 (`PORT` in `.env`) | 189 routes over 20 router files — re-counted 2026-11-25 at `d184dd7` (PR #78: the `watermark-settings` router, 5 routes; 184 at `34a98d6` on 2026-11-23, PR #76: `GET`/`PATCH /user-groups/:groupId`; PR #77: the `user-imports` router, `POST /users/import` and `GET /users/import/template`; 180 at `b9c2d6c` on 2026-11-20, when PR #75 added the 4 `/user-groups` routes; 176 at `bf6bf46` earlier that day and at `e033b58` on 2026-11-16, 182 at `c95b9fb` on 2026-11-12, 180 at `4da2980` on 2026-11-10, 171 on 2026-11-09, 154 on 2026-11-04, 149 on 2026-10-29, 140 on 2026-10-26, 134 on 2026-10-15, 90 before). Swagger at `/api-docs` |
+| Worker | `edms-backend` | `node dist/worker.js` | — | Separate process; OCR + search + SLA + out-of-office delegation (since `436ea83`, 2026-10-29) |
 | Design reference | `EDMS-HTML` | static | 8080 | Original HTML/JS prototype; source of the CSS design system. Not deployed. |
 
 ---
@@ -162,7 +194,7 @@ severity. Nothing here is aspirational — every claim is anchored to a file and
 
 Two distinct paths exist. Knowing which one you are on determines where to debug.
 
-### Path A — authentication (3 routes only)
+### Path A — authentication (5 routes only)
 
 ```
 Browser
@@ -195,6 +227,30 @@ Browser
   LoginPage useEffect redirects by role → /staff | /supervisor | /management |
                                           /admin | /platform | /auditor
 ```
+
+**With two-step sign-in on (since 2026-11-10, ticket 10).** `AuthService.login` stops after
+`bcrypt.compare` and returns `{ mfaRequired: true, mfaToken }` (a 5-minute JWT signed with the
+refresh secret, so it can't pass as a bearer token). The BFF passes it through, no cookie is
+set, and `/` shows six code boxes ("Use a recovery code", "Back to sign in"); a full code submits
+itself. Since PR #69 the challenge also carries `mfaMethod`; for `email`, `/` first calls the public
+`POST /api/v1/auth/mfa/otp/request { mfaToken }` (straight to the backend, no cookie) and sends
+the returned `challengeId` with the code. The code goes
+`axios.post('/api/auth/mfa/verify')` → `src/app/api/auth/mfa/verify/route.ts` →
+`POST /api/v1/auth/mfa/verify`, whose body is the same as a password login's; from there the
+path above continues unchanged (both handlers share `src/apis/server/tokenResponse.ts`).
+
+**With two-step sign-in required but not set up (since 2026-11-13, `backend-dev-2026-11-12/02`).**
+Since PR #71 an administrator sets `mfaRequired` per user, and set-up at sign-in is the only way
+MFA gets turned on. For `mfaRequired && !mfaEnabled`, login returns
+`{ mfaSetupRequired: true, mfaSetupToken }` (10 minutes, no tokens, not audited as a login).
+`/` then shows `MfaSetupStep` (`src/components/auth/MfaSetupStep.tsx`): choose the authenticator
+app or email, then the public `POST /api/v1/auth/mfa/setup/start { mfaSetupToken, method }`
+(straight to the backend) returns the app key (QR plus typed key) or emails a code. The code goes
+`axios.post('/api/auth/mfa/setup/confirm')` → `src/app/api/auth/mfa/setup/confirm/route.ts` →
+`POST /api/v1/auth/mfa/setup/confirm`, whose body is a login body plus `recoveryCodes`. The
+handler sets the refresh cookie as for a login; `/` shows the recovery codes and enters the app
+only after "I've saved these codes". An expired or no-longer-valid set-up token (401
+`MFA_SETUP_TOKEN_INVALID` / `MFA_SETUP_SESSION_INVALID`) shows "Sign-in timed out".
 
 ### Path B — everything else (132 routes, re-counted 2026-10-15; was 66)
 
@@ -249,9 +305,11 @@ Browser — response interceptor
   │         • otherwise: Cookies.remove + window.location.href = '/'
 ```
 
-**Note the asymmetry.** Only 3 routes go through the Next.js server (login, refresh and
-logout — and the backend has no logout route, DRIFT-01). The other 132 backend routes are
-plain browser→Express cross-origin calls *(re-counted 2026-10-15; was "the other 71")*. There is no SSR data fetching anywhere in the
+**Note the asymmetry.** Only 5 routes go through the Next.js server (login, refresh,
+logout — the backend has no logout route, DRIFT-01 — and, since 2026-11-10, the MFA second
+step and, since 2026-11-13, required MFA set-up, which also return a refresh token). The other 176 backend routes are
+plain browser→Express cross-origin calls *(re-counted 2026-11-20: 180 less the 4 the BFF
+proxies; 172 on 2026-11-16; 132 on 2026-10-15, "the other 71" before that)*. There is no SSR data fetching anywhere in the
 app: every page is `'use client'`.
 
 ---
@@ -262,8 +320,10 @@ app: every page is `'use client'`.
 
 | Token | Where it lives | HttpOnly | Lifetime | Set by | Read by |
 |---|---|---|---|---|---|
-| `accessToken` | browser cookie via `js-cookie` | **No** | `expires: 1` day (cookie) but JWT expires in **15m** | `authService.login/refresh` | axios request interceptor |
-| `refreshToken` | browser cookie | **Yes** | 7 days | Next.js route handler | Next.js route handler only |
+| `accessToken` | browser cookie via `js-cookie` | **No** | `expires: 1` day (cookie) but JWT expires in **15m** | `authService.login/verifyMfa/confirmMfaSetup/refresh` | axios request interceptor |
+| `refreshToken` | browser cookie | **Yes** | 7 days | Next.js route handlers (`login`, `mfa/verify`, `mfa/setup/confirm`) | Next.js route handler only |
+| `mfaToken` | React state on `/` only | n/a | 5 minutes | `POST /auth/login` (MFA on) | `POST /api/auth/mfa/verify` |
+| `mfaSetupToken` | React state on `/` only | n/a | 10 minutes | `POST /auth/login` (MFA required, not set up) | `POST /auth/mfa/setup/start`, `POST /api/auth/mfa/setup/confirm` |
 
 **The design intent is sound** — the long-lived credential is unreachable from JS, and only
 the short-lived one is exposed. Two things weaken it in practice:
@@ -290,6 +350,41 @@ correct here:
   If tab A refreshes and rotates the cookie, tab B's in-flight refresh will 401 — but B
   checks the timestamp, sees A refreshed <4s ago, re-reads the cookie and retries instead
   of logging the user out. This is a real bug class that most apps ship with.
+
+**Not every 401 is a dead session (2026-11-10).** The MFA routes answer a wrong code with 401
+`INVALID_MFA_CODE` and `POST /auth/mfa/disable` a wrong password with 401
+`INVALID_CREDENTIALS`. The interceptor skips refresh-and-retry for those two codes; before,
+it refreshed and re-sent the request, so each wrong code counted twice towards the backend's
+5-try lockout. Checked live: one request per wrong attempt, no `/api/auth/refresh` call.
+Since 2026-11-13 the set-up token's 401s (`MFA_SETUP_TOKEN_INVALID`,
+`MFA_SETUP_SESSION_INVALID`) are skipped too: `/setup/start` goes through `apiClient` before
+there is any session to refresh.
+
+**Sessions ended by a security change (2026-11-13, `backend-dev-2026-11-12/04`, verified
+live as `staff_hr`).** Since backend PR #71 a session can end for two security reasons, and
+both now say so instead of a generic "session ended":
+
+| Cause | What the backend sends | What the user sees |
+|---|---|---|
+| An admin requires MFA for a signed-in user who hasn't set it up | every call: 403 `FORBIDDEN`, message "MFA setup is required…"; refresh: 403 `MFA_SETUP_REQUIRED` | **Two-step sign-in required** → sign in → the set-up step |
+| MFA was enrolled (or re-enrolled) after this session's tokens were issued | every call: 401 → refresh: 401 `SESSION_SECURITY_CHANGED` | **Signed out**: "Your two-step sign-in settings changed" |
+
+`sessionEndReasonFrom()` (`src/lib/sessionEnd.ts`) reads the reason from status and body. It
+matches the 403's message text because the middleware sends no code of its own (backend ask
+in the 11-12 spec); that match lives only there. Two places use it:
+- **`api-client.ts`**: a refresh failing with either code, or the 403 on any call, sets
+  `sessionExpired` with a `sessionEndReason`; `SessionExpiredModal` words itself from it. A
+  later plain "expired" (e.g. `AppShell`'s own `/auth/me` 403) can't overwrite a specific
+  reason.
+- **`proxy.ts`**: a navigation is checked server-side first, so it usually sees the refusal
+  before any client call does. It redirects to `/?signedOut=<reason>` (cookies deleted, as
+  before), and the sign-in page shows the same wording in a banner, then drops the parameter.
+
+Verified live 2026-11-13: navigating after the requirement → banner → sign-in → set-up step;
+staying on `/staff` → the next notifications poll (403) → the modal after ~60 s → "Sign in to
+set it up" → `/`; a second session open while the user enrolled elsewhere → "Signed out".
+Fixture restored (`mfaRequired: false`, MFA reset). Every user with MFA on was signed out
+once when PR #71 deployed (old tokens have no `mfaState`); that already happened.
 
 ### 🔴 DRIFT-01 — `POST /api/v1/auth/logout` does not exist
 
@@ -404,6 +499,9 @@ which layer denies a request is the single most common source of confusion in th
 │                     own → createdBy = me; department → cabinet.departmentId     │
 │ 4b  Confidentiality → requireConfidentiality middleware + tier allowlists        │
 │ 4c  Cabinet grants  → requireCabinetAccess middleware (CabinetAccess table)      │
+│ 4d  Folder layer    → requireFolderAccess + resolveVisibleFolderIds (PR #65):   │
+│                     a non-inheriting folder caps the cabinet level at its      │
+│                     grants; the strictest tier on the path needs clearance     │
 │ TRUST   ✅ REAL — but 4c is only on WRITE routes. See backend analysis.         │
 └────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -449,7 +547,10 @@ sensible to fall back to) fires only on the confirmed-401 path, replacing a sile
 saying no) across *any* query via `QueryCache`'s global `onError`/`onSuccess`
 (`react-query-provider.tsx`), and shows one calm "we're having trouble connecting"
 message instead of a dashboard full of individually broken widgets — clearing itself
-the moment any query succeeds again.
+the moment any query succeeds again. **2026-10-28 (browser-verified, API calls blocked):**
+"Try again" allows 3 failed checks; after the 3rd it is replaced by **Sign in again**, which
+runs `performLogout` (the Sign out teardown) and lands on `/`. The count restarts each time
+the overlay reappears.
 
 **Live-verified** (headless Chromium against the actual dev server, not just `tsc`):
 unauthenticated → protected page → redirected to `/`; login → correct portal; navigation
@@ -657,7 +758,7 @@ unrestricted.
 > grep is meaningful again, and the service-layer `_FORBIDDEN` checks remain as a second
 > layer.
 
-### 🔴 DRIFT-14 — Workflow definitions became unreadable by the roles that route documents
+### 🟠 DRIFT-14 — Workflow definitions unreadable by the roles that route documents *(seed only — re-tested live 2026-10-16)*
 
 **Re-diagnosed 2026-09-21.** The mechanism changed; the symptom didn't. The original
 finding (below) was a hardcoded constant in the frontend-facing sense that
@@ -693,6 +794,18 @@ question: doc 04 records staff routing as confirmed in testing on 2026-10-08, wh
 finding says a seeded staff account can't do. Either that test ran as an admin, or the live
 database's grants differ from `seed-system.ts`. A re-test as
 `tjoel+staff_finance@schulltech.com` would settle it.
+
+**Re-tested live 2026-10-16 — settled: the live database differs from the seed.** Signed in
+as `tjoel+staff_finance`, `supervisor_finance`, `management_ops` and `auditor`, each login
+returns `workflow:view:global` in `permissions` and `GET /workflows` returns 200. Routing
+works on the live tenant, and the 2026-10-08 test was right. The seed on `dev` (`a88f279`)
+still grants `workflow:view` only to the two admin roles. `seed-system.ts` upserts
+permissions and never deletes any, so the live rows are most likely left over from the
+pre-2026-09-16 seed, which granted `workflow:view` — not proven, since that seed's
+`workflow:route` grants are gone from the live tenant. **So nobody is blocked today, but a
+freshly seeded database (a new tenant, a reset, a local setup) would hit this.** The seed fix
+below is still the fix; it is a provisioning gap, not an outage. Downgraded from 🔴 Critical
+to 🟠.
 
 **Owner: Backend, unchanged.** This is not a frontend bug and there is nothing to fix
 on this side — the frontend's `GET /workflows` call, its 403 handling, and its empty
@@ -735,8 +848,10 @@ both granted `workflow:view:global` in `prisma/seed-system.ts`, and both are ref
 this hardcoded list. The RBAC table says yes; the constant says no.
 
 *(That constant-based fix no longer applies — see the 2026-09-21 re-diagnosis above for
-the current fix: a seed-data change, not a code change.)* **This remains the
-highest-severity open finding**, because it silently disables the product's core loop.
+the current fix: a seed-data change, not a code change.)* ~~**This remains the
+highest-severity open finding**, because it silently disables the product's core loop.~~
+*Re-tested 2026-10-16: it doesn't on the live tenant, which holds the grant (see above); it
+would on a freshly seeded database.*
 
 ### ✅ DRIFT-16 — Frontend route guard referenced permission keys no backend role can hold — **Resolved (frontend, 2026-09-21)**
 
@@ -809,7 +924,8 @@ being grouped under "Workflow" — cosmetic, not incorrect.
    └─ useMultipartUploader().startUpload({file, fileName, folderName:'edmsDocuments'})
         └─ Uploader  (src/apis/services/uploader.ts) — chunked multipart, 5 MB/part
              ├─ POST {gatewayBaseURL}/initialize      { name, contentType, folderName }
-             │    → { fileId, fileKey }
+             │    name = uniqueStorageName(fileName): "scan.pdf" → "scan-3f2a9c1b7d4e.pdf" (2026-11-13)
+             │    → { fileId, fileKey }                fileKey = "edmsdocuments/<name>"
              ├─ POST {gatewayBaseURL}/presigned-url   { uploadId, filePath, parts }
              │    → one presigned PUT url per part
              ├─ N × PUT <part bytes> → part.signedUrl   (5 concurrent, retry ≤6× w/
@@ -873,7 +989,7 @@ The two `edmsdocuments/…` documents are real uploads through the actual browse
 gateway-multipart → `POST /documents` path described above (not seed data — the key
 pattern matches exactly what that flow produces), and Textract successfully read and
 OCR'd both of them.
-Every `fileUrl` — a presigned GET the backend mints fresh on each request — resolves to
+Every `fileUrl` resolves to
 `env.S3_BUCKET` (`obj-uploads-staging`, `us-west-1`). **So the third-party gateway and
 `env.S3_BUCKET` are, in practice, the same storage.** This document has no visibility
 into *why* — that's the gateway's own Lambda configuration, which lives outside both
@@ -948,18 +1064,71 @@ revision checked this against:
 | c | **No presigned-PUT endpoint — *on `edms-backend`*** | Re-scoped: the frontend does now have a presigned-PUT-based upload (`POST {gateway}/presigned-url` returns one signed PUT URL per 5 MB part) — it's just issued by the third-party gateway, not by `edms-backend`. The backend itself still only ever issues presigned **GET**s (`getSignedDownloadUrl`). Not blocking anything today; the gateway stays load-bearing with no backend-owned fallback if it ever goes away. |
 | d | **`fileUrl` is unvalidated** | Unchanged, and independent of which uploader produced the URL — `extractFileKey` accepts any URL, from any host. Nothing checks it matches `S3_BUCKET`/the gateway. A crafted request could still point a version at an arbitrary key. |
 | e | **Multi-page PDFs** | Resolved — `StartDocumentTextDetectionCommand` (async) replaced the single-page-only synchronous call. Unrelated to which uploader is used; this is entirely backend-side. |
-| f | **Most non-image/PDF types silently rejected** | Same behavior, new gatekeeper: `validateUpload()` in `useMultipartUploader.ts` only allows 6 image MIME types and `application/pdf`; anything else — Word, Excel, plain text — throws `"Unsupported file type"` before any network call. The dead `uploadFile()`'s equivalent check is no longer where this actually happens; the rejection itself hasn't gone anywhere. |
+| f | ~~**Most non-image/PDF types silently rejected**~~ — **now the intended policy**: PDF and images only (PM, 2026-10-21), stated up front in the dropzone text | Same behavior, new gatekeeper: `validateUpload()` in `useMultipartUploader.ts` only allows 6 image MIME types and `application/pdf`; anything else — Word, Excel, plain text — throws `"Unsupported file type"` before any network call. The dead `uploadFile()`'s equivalent check is no longer where this actually happens; the rejection itself hasn't gone anywhere. |
 | g | **Stale index on edit** | Unchanged — `updateDocument` (title), `updateDocumentMetadata`, and `restoreVersion` never re-enqueue indexing. `search_vector` drifts from the row. Entirely backend-side, independent of the uploader. |
-| h | **New — the dropzone advertises capabilities the validator doesn't have** | `upload/page.tsx`'s dropzone text reads *"PDF, DOCX, XLSX, TIFF, JPG up to 100 MB."* `validateUpload()` accepts none of DOCX/XLSX/TIFF (not in either allowlist — TIFF isn't even in the image one) and caps out at 50 MB for PDF / 10 MB for images, both well under the advertised 100 MB. A user follows the on-screen instructions, picks a 60 MB PDF or any `.docx`, and gets rejected with no indication beforehand that the dropzone's own text was wrong. |
+| h | ~~**New — the dropzone advertises capabilities the validator doesn't have**~~ — **resolved 2026-10-02**: one list (`src/constants/uploadTypes.ts`) feeds the validator, every `accept` and the dropzone text | `upload/page.tsx`'s dropzone text reads *"PDF, DOCX, XLSX, TIFF, JPG up to 100 MB."* `validateUpload()` accepts none of DOCX/XLSX/TIFF (not in either allowlist — TIFF isn't even in the image one) and caps out at 50 MB for PDF / 10 MB for images, both well under the advertised 100 MB. A user follows the on-screen instructions, picks a 60 MB PDF or any `.docx`, and gets rejected with no indication beforehand that the dropzone's own text was wrong. |
+| i | ~~**Files with the same name shared one storage object**~~ — **resolved 2026-11-13** (`upload-storage-keys/01`, verified live) | The gateway stores an upload at `edmsdocuments/<name>` and adds nothing unique, and every caller sent the file's own name. A second `scan.pdf` replaced the first document's file in S3 (overwrite by key) while that document kept its old checksum. On 2026-11-11, 26 live documents used 19 keys; the shared ones were re-uploads of the same bytes, so no file had been lost yet. Now `Uploader` sends `uniqueStorageName()`: the sanitised name plus `-` and 12 random hex digits before the extension. That covers all five callers (upload, new version, workflow picker, signatures, circular attachments). The id goes after the name because the backend names downloads after the key's last segment (`storage.ts`, `fileKey.split('/').pop()`), so a download arrives as `scan-3f2a9c1b7d4e.pdf`. Verified live: two different files both named `same-name.pdf` got two keys, and each document's original download matched its own file. Still worth asking the backend: is bucket versioning on, and should the gateway or backend own key uniqueness? |
 
 ### Viewing a file (2026-10-08)
 
 PDFs are drawn in the browser by pdf.js (`src/components/documents/PdfViewer.tsx`,
-`pdfjs-dist` 6.3.289), which fetches the pre-signed `currentVersion.fileUrl` straight from
-S3. That works because the bucket's CORS answers `Access-Control-Allow-Origin: *` for `GET`
-(and allows a `range` preflight), checked live 2026-10-08. It doesn't expose `Content-Range`,
-so the viewer fetches each file whole (`disableRange`). The viewer reloads only when the
-file's path changes, not when a refetch re-signs the same URL.
+`pdfjs-dist` 6.3.289) from bytes fetched off `currentVersion.fileUrl`. **Since edms-backend PR #64
+(`f7f013b`, live by 2026-11-04)** that is no longer a pre-signed S3 URL but
+`{API_PUBLIC_URL}/api/v1/files/:token`: an AES-GCM token holding the object key and a
+15-minute expiry, minted fresh on every response. The API streams the object from S3 with
+Range support; no bearer token is needed, so whoever holds the link can fetch the file until
+it expires (410 `LINK_EXPIRED` after). Checked live 2026-11-04: CORS allows
+`http://localhost:3000`, a ranged GET returns 206. *Before PR #64 the URL pointed straight at
+S3, whose CORS answered `*` but didn't expose `Content-Range`.* The viewer still fetches each
+file whole (`disableRange`): no `Access-Control-Expose-Headers`, so scripts can't read
+`Content-Range`. Every refetch mints a new token **in the path**, so `DocumentViewerPanel`
+keeps the first link it saw for each `currentVersion.fileKey` and shows the PDF or image from
+that; its download links take the newest one. Without that, every refetch reloaded the PDF
+and reset scroll, zoom and find (2026-11-04, between PR #64's deploy and the fix). An expired
+link (410) reads "The link to this file has expired. Reload the page." **Verified live
+2026-11-04** as `client_admin` on Backup Power Proposal: check out and check in refetched the
+document twice; the file was fetched once and the scroll held (without the fix: three
+fetches, scroll back to the top). The 410 message was checked against the code, not waited for.
+
+**Since edms-backend `f3ebfb4` (2026-11-04, live by 2026-11-06) the link also needs the
+session's `Authorization: Bearer` header** (`files.router.ts`: `authenticate`), and takes
+`?action=`: `preview` (default) and `download` return a PDF watermarked server-side with the
+caller's name, IP and time; `original` returns the raw bytes and needs
+`document:download_original`. `preview`/`download` answer **415 for anything but a PDF**, and
+the API rechecks view scope, folder access and confidentiality clearance on every fetch. A bare
+link (pdf.js `url`, `<img src>`, `<a href>`, a new tab) now gets 401, so every viewer showed
+"The PDF couldn't be loaded" until 2026-11-06. Since then `src/apis/services/files.service.ts`
+fetches each link through `apiClient` (token attached, 401 refreshed) as a Blob, and only for
+links under `{NEXT_PUBLIC_API_URL}/api/v1/files/`; a fixture URL is fetched without the token.
+pdf.js gets the bytes as `data`, images an object URL (`action=original`), and downloads,
+export, version downloads and circular attachments are saved from an object URL, so no new tab
+opens. **Nobody can preview an image or download a non-PDF on live**: no role holds
+`document:download_original` (not in `prisma/seed-system.ts` either), so `original` is 403
+even for `client_admin`, and the viewer says so. **Verified live 2026-11-06** as
+`client_admin`: New-Memo (PDF) renders, and Download, Export and Download version 1 each save a
+watermarked PDF; Scan_20261021 (PNG) shows the permission message.
+
+**PR #67 (`42ed468`, live 2026-11-09) changed three things here.** `/files` is mounted before
+`authenticate` again, so a bare link works (checked live: 200 with no `Authorization` header;
+the token `apiClient` still sends is harmless). JPEG, PNG and TIFF are now watermarked on
+`preview` / `download` too, so the 415 is only for other types, and the image preview block
+above was the frontend's until ticket 12. And `document:download_original` is in the seed for
+`client_admin` and `internal_auditor`; live was re-seeded with it on 2026-11-11.
+
+**Since ticket 12 (2026-11-11) the frontend uses the links the backend issues per viewer.**
+Images preview with `action=preview`, watermarked like PDFs. Download, version downloads and
+export save `downloadUrl` as issued (it already carries `?action=download`). "Download original"
+(on `/doc/[id]` and per version) appears only when `originalUrl` is set. Download is offered
+only for a `downloadUrl` on a PDF, JPEG, PNG or TIFF (`canDownloadVersion`); other types 415 on
+`download`, so they say only the original can be downloaded. Fresh links come from
+`GET …/versions`, which isn't audited, so a download no longer also logs
+`document.version_viewed`. **Verified live in Edge 2026-11-11** as `staff_finance`: Scan_20261021
+(PNG) previews; Download on a PDF and on that PNG calls `GET …/versions` then
+`files?action=download` (200, the right type); no "Download original" for staff. After the
+2026-11-11 re-seed, as `client_admin`: "Download original" fetches `files?action=original` (200), audited
+`document.downloaded` with `original: true`.
+Audit shows each as `document.downloaded` with `original: false`, and no `version_viewed`. Circular
+attachments still ask for `original` (the backend serves them unmarked whatever the action).
 
 pdf.js's worker and the files it loads at runtime (WebAssembly decoders for JBIG2 and
 JPEG 2000 images, standard fonts, character maps, colour profiles) are served from
@@ -969,8 +1138,12 @@ excludes `/pdfjs/`, and static assets generally by file extension (images, fonts
 so those requests don't trigger a backend session check — the login page's brand logo
 (`/gbb-logo.jpg`) has to load before any session exists.
 
-Printing renders each page to an image with the watermark drawn in and prints those from a
-hidden frame, after `GET /documents/:id/print` succeeds. Images still render as a plain
+Printing renders each page to an image and prints those from a hidden frame, after
+`GET /documents/:id/print` succeeds. **Since 2026-11-25 the server's watermark is the only one**
+(product decision): the frontend's own "level · viewer's name" overlay is gone from the viewer,
+the print images and the scanned-text view. Verified live in Edge as `client_admin`: a
+Confidential PDF, its print image and Scan_20261021 (PNG) each show only the server's mark. The
+confidentiality level is no longer on the page or on paper. Images still render as a plain
 `<img>`; other types show "can't be previewed yet" with Download.
 
 ---
@@ -1070,36 +1243,47 @@ Legend: ✅ works · ⚠️ exists on one side only · 🔴 called but missing/w
 
 | Frontend call | Backend route | Status |
 |---|---|---|
-| `POST /api/auth/login` → `/api/v1/auth/login` | ✅ exists — since PR #51 (live 2026-10-14) the login response's `user` also carries `departmentId` | ✅ — the login page stores the whole `user`, so `useMyDepartmentId` is answered from the login itself; AppShell refreshes it from `/auth/me` |
+| `POST /api/auth/login` → `/api/v1/auth/login` | ✅ exists — since PR #51 (live 2026-10-14) the login response's `user` also carries `departmentId`. **PR #67 (`bca7a10`, live 2026-11-09):** for an account with MFA on it returns `{ mfaRequired: true, mfaToken }` (valid 5 min) and **no tokens**; `user.login` is audited only when the second step succeeds | ✅ — the login page stores the whole `user`, so `useMyDepartmentId` is answered from the login itself; AppShell refreshes it from `/auth/me`. **MFA challenge handled 2026-11-10 (ticket 10, verified live):** the BFF passes a body without `refreshToken` through unchanged (shared `respondWithTokens`), `authService.login` sets no cookie for it, and `/` shows the second step. **PR #71 (`142be0b`, live 2026-11-12):** a third shape, `{ mfaSetupRequired: true, mfaSetupToken }`, for `mfaRequired && !mfaEnabled` — it crashed `/` (`data.user` undefined) until **2026-11-13**, when `/` started showing the set-up step (§3, `backend-dev-2026-11-12/02`, verified live) |
 | `POST /api/auth/refresh` → `/api/v1/auth/refresh` | ✅ exists | ✅ |
 | `POST /api/auth/logout` → `/api/v1/auth/logout` | ❌ **not registered** | 🟨 **DRIFT-01** — frontend now *calls* it (Sidebar sign-out → `authService.logout()`, with the bearer token, 2026-09-10); backend route still missing so revocation is still a no-op |
 | `GET /auth/me` | ✅ exists — since PR #50 (live 2026-10-13) also `departmentId` (null when none); login carries it too since PR #51 (live 2026-10-14) | ✅ (`permissions` now included — DRIFT-03 resolved). **`departmentId` adopted 2026-10-13, verified live:** AppShell copies it into the store; `useMyDepartmentId` replaces the `GET /users/:id` lookups in `useConfidentialityClearance`, `useDepartmentColleagues` and `/admin/cabinets`, and the first-page lookup on `/doc/[id]` |
 | `POST /auth/forgot-password` | ✅ exists | ✅ |
-| `POST /auth/reset-password` | ✅ exists | ✅ **DRIFT-15 resolved (frontend, 2026-09-18)** — was sending `newPassword`/`confirmPassword`; backend wants `password`. Fixed both sides of the shared invitation/reset-link landing page |
+| `POST /auth/reset-password` | ✅ exists. **PR #72 (`9497fae`, live 2026-11-13):** an invitation token used on an account that is already active returns 409 `INVITATION_NO_LONGER_VALID` | ✅ **DRIFT-15 resolved (frontend, 2026-09-18)** — was sending `newPassword`/`confirmPassword`; backend wants `password`. Fixed both sides of the shared invitation/reset-link landing page. `/set-password` shows the backend's message for the 409 ("This invitation is no longer valid for this account"); no code-specific handling |
+| — | `POST /auth/mfa/verify` `{ mfaToken, code \| recoveryCode }` — PR #67 (`bca7a10`, live): the second login step; public, returns the normal login response. `code` is a 6-digit TOTP; exactly one of the two is required; 5 wrong codes in a row lock the second step for 15 minutes (429 `MFA_LOCKED`) | ✅ **Wired 2026-11-10 (ticket 10, verified live)** via a new BFF route `POST /api/auth/mfa/verify`, which moves `refreshToken` into the httpOnly cookie exactly as login does (`respondWithTokens`). `authService.verifyMfa` then sets `accessToken`. An expired challenge answers 401 `MFA_CHALLENGE_INVALID` |
+| — | ~~`POST /auth/mfa/setup`, `/enable` `{ code }`, `/disable` `{ password?, code \| recoveryCode }`~~ — PR #67 (live 2026-11-09): self-service set-up and turn-off. PR #71 made them 403 `MFA_ADMIN_MANAGED`; **PR #72 (`9497fae`, live 2026-11-13) removed them: 404** (checked live 2026-11-13). Audit `user.mfa_enabled` is now written by required set-up | ⛔ **No longer called (2026-11-13, `backend-dev-2026-11-12/01`).** Was wired 2026-11-10 (ticket 09) on `/account/security`; `setupMfa`/`enableMfa` and their hooks are deleted, and the page is read-only. A wrong code is still a **401** `INVALID_MFA_CODE`, which `api-client.ts` doesn't treat as a dead session (§3) |
+| — | `POST /auth/mfa/setup/start { mfaSetupToken, method }` and `POST /auth/mfa/setup/confirm { mfaSetupToken, method, code, challengeId? }` — PR #71 (`142be0b`, live 2026-11-12): public, the only way to turn MFA on. Start returns `{ method, secret, otpauthUri }` (app) or `{ method, challengeId, expiresAt }` (email, code sent; again to resend); confirm returns the login body plus `recoveryCodes`. Bad token 401 `MFA_SETUP_TOKEN_INVALID`; user no longer required or already set up 401 `MFA_SETUP_SESSION_INVALID`. `method: 'sms'` since PR #72 | ✅ **Wired 2026-11-13 (`backend-dev-2026-11-12/02`, verified live as `staff_hr`)**: `startMfaSetup` direct, `confirmMfaSetup` via the new BFF route `POST /api/auth/mfa/setup/confirm` (`respondWithTokens`). App path: wrong code keeps the step (401), right code → 10 recovery codes → `/staff`; the next sign-in asked for the normal code. `MFA_SETUP_SESSION_INVALID` → "Sign-in timed out" (verified by clearing `mfaRequired` mid-set-up). ✅ email codes confirmed by the product owner's testing (2026-11-16). **Text message** offered since 2026-11-16: `MFA_PHONE_NOT_REGISTERED` / `MFA_SMS_NOT_CONFIGURED` switch the option off with the reason; a code sent one way isn't reused for the other. 🟨 **SMS (2026-11-16, `backend-dev-2026-11-12/07`) built, not verified:** no fixture has a phone and we can't tell whether live has an SMS provider |
+| — | `POST /auth/mfa/phone/resend/setup { mfaSetupToken }`, `POST /auth/mfa/phone/resend`, `POST /auth/mfa/phone/confirm { code }`, `POST /users/:id/phone-verification/resend` (global `user:edit`) — PR #72 (live 2026-11-13): an admin registers `phoneNumber` on `POST/PATCH /users` (global scope only, `PHONE_ADMIN_ONLY`); the user confirms it by SMS; SMS MFA uses it | 🟨 **Wired 2026-11-16 (`backend-dev-2026-11-12/07`), not verified** (no fixture has a phone; whether live has an SMS provider is unknown). `/admin/users`: a **Mobile number** field on invite and edit for global `user:create` / `user:edit` holders (E.164 checked before sending, sent only when changed, locked while the user signs in by SMS), the save toast reports `phoneVerification.status`, and ⋮ **Resend phone code** on active users with a number. `/account/security`: **Confirm your mobile number** (`/phone/confirm`, `/phone/resend`) when `sms.available` and no confirmed number (`phoneNumberMasked` null). `/phone/resend/setup` isn't called: set-up's own SMS code confirms the number. Live `GET /auth/mfa/settings` → `sms.available: false` for users without a phone |
+| — | PR #69 (`914e28b`, live 2026-11-10): `GET /auth/mfa/settings` (`mfaEnabled`, `currentMethod`, `emailMasked`, `methodOptions[{method, available}]`); email method `POST /email/setup` → `{ challengeId }`, `POST /email/enable { challengeId, code }` → `{ recoveryCodes }`; public `POST /otp/request { mfaToken }` → `{ challengeId }` (60 s cooldown `MFA_OTP_COOLDOWN`, 5 an hour `MFA_OTP_RATE_LIMITED`); `/verify` takes `challengeId` for email codes; switching `POST /method-change/current-otp`, `/method-change/start`, `/method-change/:changeId/new-otp`, `/method-change/confirm`, `DELETE /method-change/:changeId`. `sms` exists but always 503 `MFA_SMS_NOT_CONFIGURED` | ✅ **Wired 2026-11-11 (ticket 17)**: `/account/security` reads `/settings`, sets up email, switches method; `/` sends and resends email codes. App paths verified live as `management_ops`; ✅ email codes confirmed by the product owner's testing (2026-11-16). `MFA_CHALLENGE_INVALID` joined the 401 codes that don't trigger a refresh (§3). `POST /auth/mfa/disable` is **no longer called**: only an admin removes MFA (product decision 2026-11-11; **BE-24**, enforced by the backend since PR #71). **2026-11-13:** PR #72 (`9497fae`) removed `/email/setup`, `/email/enable` and **all five `/method-change/*` routes (404 live)**; the services remain in `mfa.service.ts` but nothing routes to them. `/account/security` no longer sets up or switches (`backend-dev-2026-11-12/01`); `/settings` (now with `mfaRequired`) and `/otp/request` are still used |
+| — | `DELETE /auth/mfa/users/:userId` — PR #67 (live): an admin turns another user's MFA off (`user:edit`); audited `user.mfa_reset`. Since PR #71 needs **global** `user:edit` (403 `MFA_RESET_ADMIN_ONLY`) | ✅ **Wired 2026-11-10 (ticket 10, verified live):** **Reset two-step** on `/admin/users` (`useResetUserMfa`). **2026-11-13 (verified live):** shown only for users with `mfaEnabled` and only to a global `user:edit` holder; the confirm says a still-required user sets it up again at their next sign-in |
+| — | `GET /auth/sso/status`, `GET /auth/sso/login`, `GET /auth/sso/callback`, `POST /auth/sso/exchange` — PR #67 (`692c530`, live): Active Directory (Entra ID) over OIDC. `login` redirects to the provider; the callback sends the browser to `SSO_FRONTEND_URL?code=…`, which `exchange` turns into tokens. On only when all five `SSO_*` variables are set (§9) | ⛔ not wired — ticket 14. Live `GET /auth/sso/status` → `{ "enabled": false }` (2026-11-09) |
 
 ### Documents
 
 | Frontend call | Backend route | Status |
 |---|---|---|
-| `GET /documents` | ✅ — since PR #51 (live 2026-10-14) also takes `departmentId` (documents whose cabinet belongs to that department); it only narrows, scope and clearance still apply | ✅ |
-| `GET /documents/search` | ✅ — since PR #51 (live 2026-10-14) takes every list filter (`cabinetId`, `departmentId`, `folderId`, `status`, `confidentiality`, `urgency`, `documentType`) alongside `q`, all AND'd with clearance and scope | ✅ — **wired 2026-10-14**: `/search` sends the same filters to both the list and the search endpoint, so the facet panel stays live while text is typed (it used to fall back to Cabinet only). DRIFT-06's browse/search disagreement is closed for anything indexed since the re-index work — indexing no longer waits on OCR |
-| `GET /documents/:id` | ✅ | ✅ — embeds `checkoutLock` + `locker {id,name,email}` since `edms-backend` `b4a3f81` (2026-09-29); before that only `isCheckedOut` came back, so even the lock holder couldn't check the document back in (TEST_PLAN "Things to check") |
-| `POST /documents` | ✅ — since `edms-backend` `dd10017` (2026-10-09) takes `metadata: [{ fieldId, value }]`, checked against the cabinet's fields and saved in the same transaction. A missing **required** field fails the upload (400), so a client that sends no metadata can't file into a cabinet with required fields | ✅ — `metadata` sent from `/upload` and the workflow picker's "Upload from computer" since 2026-10-09. **Verified live 2026-10-09** on `/upload`: a `staff` user (no `document_metadata:edit`) filed with a value, `GET /documents/:id/metadata` returned it, no `PUT` was made. The picker was confirmed by the product owner's testing 2026-10-09 |
-| `POST /documents/batch` (≤ 20, one transaction) | ✅ — each item takes `metadata` too (`dd10017`) | ✅ wired 2026-10-08 — `/upload`'s "File all", in chunks of 20; confirmed in testing 2026-10-08. Each item carries its card's metadata since 2026-10-09, **verified live** (two documents, two values stored). *This row was missing from the matrix* |
+| `GET /documents` | ✅ — since PR #51 (live 2026-10-14) also takes `departmentId` (documents whose cabinet belongs to that department); it only narrows, scope and clearance still apply. Since PR #53 (live 2026-10-20) each document carries `creator {id,name,email}`, readable without `user:view`. **PR #67 (live 2026-11-09):** `from` / `to` filter on the created date (`from` inclusive, `to` **exclusive**, any date `z.coerce.date()` accepts; a bad value is a 422) and `workstream` (one of `financial`, `legal`, `esg`, `operational`, `technical`, `tax`); every document carries `workstream` (null when unset) | ✅ — `/staff/cabinets` "Uploaded by" reads `creator` since 2026-10-20 (verified live as `staff_finance`); before, it looked the id up in `GET /users`, a 403 for staff, so every row said "Unknown". ✅ **2026-11-09:** `/search` sends `folderId` and `from` / `to` (verified live as `staff_finance`). ✅ **2026-11-10:** `/search` sends `workstream` and shows it in each result's caption and the CSV (verified live as `client_admin`) |
+| `GET /documents/search` | ✅ — since PR #51 (live 2026-10-14) takes every list filter (`cabinetId`, `departmentId`, `folderId`, `status`, `confidentiality`, `urgency`, `documentType`) alongside `q`, all AND'd with clearance and scope. Carries `creator` since PR #53 (live 2026-10-20). **PR #67 (live 2026-11-09):** also `from` / `to` and `workstream`, as on `GET /documents`. **PR #77 (live 2026-11-23):** `mode=keyword\|semantic\|hybrid` (default `keyword`, unchanged). `semantic` ranks OCR chunks by embedding similarity (Gemini, pgvector, `document_chunks`); `hybrid` fuses both lists and falls back to keyword results if the embedder fails. ⚠️ On live `semantic` returns 0 for anything tried ("invoice": keyword 14, semantic 0, hybrid 14), so existing documents look un-embedded (backfill script `scripts/backfill-embeddings.ts`) | ✅ — `mode` not sent, so `/search` stays keyword. **wired 2026-10-14**: `/search` sends the same filters to both the list and the search endpoint, so the facet panel stays live while text is typed (it used to fall back to Cabinet only). DRIFT-06's browse/search disagreement is closed for anything indexed since the re-index work — indexing no longer waits on OCR. ✅ **2026-11-09 (verified live as `staff_finance`):** Folder and Created facets send `folderId` and `from` / `to` with or without text; a one-day range returned only that day's document. ✅ **2026-11-10 (verified live as `client_admin`):** a Workstream facet sends `workstream` with or without text (`?q=Workstream&workstream=legal`) |
+| `GET /documents/:id` | ✅ — since PR #53 (live 2026-10-20) also `creator` and `currentVersion.uploader` (`{id,name,email}`) | ✅ — embeds `checkoutLock` + `locker {id,name,email}` since `edms-backend` `b4a3f81` (2026-09-29); before that only `isCheckedOut` came back, so even the lock holder couldn't check the document back in (TEST_PLAN "Things to check"). **2026-10-20 (verified live as `staff_finance`):** the owner reads `creator`, the lock holder `locker` and signers the embedded `signer`, so `/doc/[id]` no longer calls `GET /users`. That call is a 403 for staff and auditors, who saw the owner as "System" |
+| `POST /documents` | ✅ — since `edms-backend` `dd10017` (2026-10-09) takes `metadata: [{ fieldId, value }]`, checked against the cabinet's fields and saved in the same transaction. A missing **required** field fails the upload (400), so a client that sends no metadata can't file into a cabinet with required fields. **Since `82c4707` (on `dev` 2026-10-29)** `mimeType` must be `application/pdf`, `image/jpeg`, `image/png` or `image/tiff`, and a `fileUrl` extension must match it (400 otherwise); the same rule covers `POST /documents/:id/versions`. Circular attachments and signatures are unchanged. **Since PR #65 (`31bd3db`, live by 2026-11-04)** the body is `{ documents: [...] }`, 1–20 items in one transaction (all or none), returned in the order sent; the single-document body is a 422. Each `folderId` must exist and belong to its `cabinetId`, and needs folder `upload` access and the folder's confidentiality clearance (`requireUploadFolderAccess`). **PR #67 (live 2026-11-09):** each item may carry `workstream`, and each file payload a `changeNote` (≤ 500 chars) | ✅ **2026-11-10:** `/upload` sends `workstream` on each item (a card select, and in "Apply to all"); verified live as `staff_finance`: 201 and stored `legal`. `changeNote` isn't sent from `/upload`: a first version has nothing to describe (new versions send it, see `POST /documents/:id/versions`) · ✅ — `src/constants/uploadTypes.ts` allowed exactly these four types; **since 2026-11-16 it leaves out TIFF** (product decision: TIFFs aren't uploaded), so the frontend accepts PDF, JPEG and PNG only. `metadata` sent from `/upload` and the workflow picker's "Upload from computer" since 2026-10-09. **Verified live 2026-10-09** on `/upload`: a `staff` user (no `document_metadata:edit`) filed with a value, `GET /documents/:id/metadata` returned it, no `PUT` was made. The picker was confirmed by the product owner's testing 2026-10-09. **2026-11-04:** `documentsService.create` sends a batch of one and returns its only item, after PR #65 made the single-document body a 422. Verified live as `staff_finance`: one file from `/upload`, two through "File all" and one from the workflow picker's "Upload from computer", each 201 and opening on `/doc/[id]` |
+| ~~`POST /documents/batch`~~ | ❌ **removed in PR #65** (`31bd3db`, live by 2026-11-04): `POST /documents` takes the batch body instead | ✅ **2026-11-04** — `documentsService.createBatch` posts to `/documents`; was a 404 from the PR #65 deploy until this fix. *Wired 2026-10-08 for `/upload`'s "File all", in chunks of 20; each item carries its card's metadata since 2026-10-09* |
 | `POST /documents/versions/batch` (≤ 20) | ✅ | ⚠️ backend only — nothing uploads several new versions at once |
-| `PATCH /documents/:id` | ✅ — since `dd10017` (2026-10-09) also moves documents: `cabinetId` changes the cabinet (the folder is cleared unless a folder in the new cabinet is given) and `folderId: null` moves to the cabinet root; a folder from another cabinet is a 400. ✅ **Request item 7 fixed in PR #51 (live 2026-10-14):** a cross-cabinet move now needs edit on the document's **current** cabinet as well as the destination (`requireSourceCabinetAccessOnMove`), so no one can pull a document out of a cabinet they can't edit — 403 with "You need edit access to the document's current cabinet to move it" | ✅ — also, from 2026-10-08, the document page's "Change classification" dialog (`confidentiality`, `urgency`; 🟨 not verified live). Moves still send only `folderId` within the cabinet — a cross-cabinet Move UI was never built; the backend blocker for one is gone |
+| `PATCH /documents/:id` | ✅ — since `dd10017` (2026-10-09) also moves documents: `cabinetId` changes the cabinet (the folder is cleared unless a folder in the new cabinet is given) and `folderId: null` moves to the cabinet root; a folder from another cabinet is a 400. ✅ **Request item 7 fixed in PR #51 (live 2026-10-14):** a cross-cabinet move now needs edit on the document's **current** cabinet as well as the destination (`requireSourceCabinetAccessOnMove`), so no one can pull a document out of a cabinet they can't edit — 403 with "You need edit access to the document's current cabinet to move it" | ✅ — also, from 2026-10-08, the document page's "Change classification" dialog (`confidentiality`, `urgency`; 🟨 not verified live). Moves still send only `folderId` within the cabinet — a cross-cabinet Move UI was never built; the backend blocker for one is gone. **PR #67 (live 2026-11-09):** `workstream` (`null` clears it); `document.edited` audit entries now carry a field-level before/after | ✅ **2026-11-10:** the `/doc/[id]` Workstream row has its own Change dialog (same rule as classification); "None" sends `workstream: null`. Verified live as `client_admin`: legal → tax → none → ESG, each read back from `GET /documents/:id` ·
 | `POST /documents/:id/checkout` | ✅ | ✅ |
 | `POST /documents/:id/checkin` | ✅ | ✅ — holder, **or** a `document_lock:delete` holder at `global` scope / `department` scope for the cabinet's department (`canReleaseLock`). Frontend offers that "Force check in" only once the lock is past `expectedReturnAt` (2026-10-02) |
 | `GET /documents/:id/metadata` | ✅ | ✅ |
 | `PUT /documents/:id/metadata` | ✅ — re-indexes search after a change since `dd10017`, and since PR #51 (live 2026-10-14) `POST /documents`/`/batch` index at create time rather than waiting for OCR, `PATCH` re-indexes when the title actually changes, and restoring a version re-indexes (re-running OCR first if the source's never finished). An OCR failure indexes anyway, so a document with no extractable text is still findable by title and metadata | ✅ (cannot clear values — see backend analysis). Since 2026-10-09 only the document page's metadata editor calls it; uploads send metadata with the create call |
-| `GET /documents/:id/versions` | ✅ | ✅ |
-| `GET /documents/:id/summary` | ✅ — PR #49 (live 2026-10-13): Gemini summary of the current version, written after OCR; `summaryStatus` pending → processing → completed / failed / skipped. Older versions are queued the first time it's asked for. Each call is audited (`document.summary_viewed`). A summary that failed can't be re-queued yet; a trigger is in the works (backend spec N2) | ✅ wired 2026-10-13, verified live — `/doc/[id]` "AI summary" card; polls every 10 s for at most a minute per version while it's being written, then offers "Check again" |
-| `GET /documents/:id/versions/:versionId` | ✅ — since `edms-backend` `0dab81a` (2026-10-08) needs `document:download` on top of confidentiality clearance, and is audited as `document.downloaded` | 🟨 **wired 2026-10-08** as the only download path (`useDownloadDocumentVersion`): `/doc/[id]`'s Download, the workflow viewer's Download, and each version's Open in `DocumentVersionsPanel`. Permissions confirmed live on `/auth/me`. ✅ **Clicked through 2026-10-09** (Finance supervisor, `department` scope): Download on `/doc/[id]` and in the workflow viewer each called this route (200) and sent the new tab to the signed S3 URL. *Was marked ✅ before, but nothing called it: the versions panel opened the list's own signed `fileUrl`. Corrected 2026-10-08* |
-| `POST /documents/:id/versions` | ✅ | ✅ |
+| `GET /documents/:id/versions` | ✅ — each version carries `uploader {id,name,email}` since PR #53 (live 2026-10-20). **PR #67 (`44474a0`, live 2026-11-09):** also `changeNote` (a restore writes "Restored from version N"), `downloadUrl` (`fileUrl?action=download`, null without `document:download`) and `originalUrl` (`?action=original`, null without `document:download_original`). Checked live as `staff_finance`: `downloadUrl` set, `originalUrl` null | ✅ — the versions panel (`/doc/[id]`, the workflow page) names uploaders from `uploader` since 2026-10-20 (verified live); before, from `GET /users`, so staff saw "User". ✅ **2026-11-10 (ticket 05, verified live):** `changeNote` shown under its version, on both pages. ✅ **2026-11-11 (ticket 12, verified live):** every download fetches this list for a fresh `downloadUrl` / `originalUrl`; each version's Download shows only with `downloadUrl`, "Original" only with `originalUrl` |
+| `GET /documents/:id/summary` | ✅ — PR #49 (live 2026-10-13): Gemini summary of the current version, written after OCR; `summaryStatus` pending → processing → completed / failed / skipped. Older versions are queued the first time it's asked for. Each call is audited (`document.summary_viewed`). A failed summary can be re-queued with `POST` on the same path since PR #56 (row below; backend spec N2) | ✅ wired 2026-10-13, verified live — `/doc/[id]` "AI summary" card; polls every 10 s for at most a minute per version while it's being written, then offers "Check again". Also on `/workflow-instances/[id]` for the selected document since 2026-10-23 (verified live; never for a Restricted one). **Since 2026-10-23 called only after the user asks** (product decision: no automatic summaries): `GET` queues a missing summary, so the card reads `currentVersion.aiSummary`/`summaryStatus` from `GET /documents/:id` and offers **Summarize**; `GET …/summary` only follows a `POST` it made. Verified with mocked `/summary` responses: no call on load in any state. The OCR worker still summarises every upload (BE-22) |
+| `POST /documents/:id/summary` | ✅ — PR #56 (live 2026-10-20): queues a fresh summary of the current version, **202** with `summaryStatus: 'pending'` and the old text, which `GET` keeps returning until the new one replaces it. Same access as `GET`; audited `document.summary_requested`. 409 `OCR_IN_PROGRESS` / `SUMMARY_IN_PROGRESS`, 422 `NO_EXTRACTABLE_TEXT`, 503 `SUMMARY_UNAVAILABLE` | ✅ wired 2026-10-20, verified live — "Try again" on a failed summary, "Regenerate" on a finished one; the old text stays up while the new one is written. A real Regenerate on `e8e22fcd…` returned 202 and the card moved to the new summary by polling. `OCR_IN_PROGRESS` and `NO_EXTRACTABLE_TEXT` confirmed on the API (`487006a2…`, `dcca68ff…`); the 503 and `SUMMARY_IN_PROGRESS` states checked with mocked responses |
+| `GET /documents/:id/versions/:versionId` | ✅ — since `edms-backend` `0dab81a` (2026-10-08) needs `document:download` on top of confidentiality clearance, and is audited as `document.downloaded`. **PR #67 (`44474a0`, live 2026-11-09):** audited as `document.version_viewed` instead; `document.downloaded` is now written by `GET /files/:token?action=download\|original` when the bytes are actually fetched | ✅ **No longer called for downloads (ticket 12, 2026-11-11):** they take `downloadUrl` from `GET …/versions` instead, so a download isn't also logged as `document.version_viewed`. Nothing in the app calls it now · *History:* 🟨 **wired 2026-10-08** as the only download path (`useDownloadDocumentVersion`): `/doc/[id]`'s Download, the workflow viewer's Download, and each version's Open in `DocumentVersionsPanel`. Permissions confirmed live on `/auth/me`. ✅ **Clicked through 2026-10-09** (Finance supervisor, `department` scope): Download on `/doc/[id]` and in the workflow viewer each called this route (200) and sent the new tab to the signed S3 URL. *Was marked ✅ before, but nothing called it: the versions panel opened the list's own signed `fileUrl`. Corrected 2026-10-08* |
+| `GET /files/:token` | ✅ new in PR #64 (`f7f013b`, live by 2026-11-04). ~~Since `f3ebfb4` (2026-11-04) behind `authenticate`~~ — **PR #67 (live 2026-11-09) mounts it before `authenticate` again**: the encrypted token names the user and the service re-checks their permissions, so a bare link works (checked live: 200 with no `Authorization` header). `?action=preview` (default) / `download` → watermarked copy; since PR #67 (`d6ed97d`) PDF, JPEG, PNG and TIFF are all watermarked, other types 415, files over `WATERMARK_MAX_FILE_MB` refused. `original` → raw bytes with Range, needs `document:download_original` (seeded for `client_admin` and `internal_auditor` by PR #67, **held by no live role** until the 2026-11-11 re-seed). `download` and `original` are audited `document.downloaded` (`original: true` on the latter). `Cache-Control: private, no-store`; 404 bad token, 410 expired | ✅ `filesService.fetch` / `.save` (2026-11-06) — every `fileUrl` is fetched through `apiClient` as a Blob for the viewer, images, download, export and circular attachments; until then they were opened bare and got 401. The token is no longer required but does no harm. ✅ **Ticket 12 (2026-11-11):** `fileActionFor` is gone. Images preview with `action=preview`; downloads and export save the backend's `downloadUrl` / `originalUrl` as issued (verified live) |
+| `POST /documents/:id/versions` | ✅ — **PR #67 (`9f320d6`, live 2026-11-09):** optional `changeNote` (≤ 500 chars) | ✅ · ✅ **2026-11-10 (ticket 05):** after picking the file, the versions panel asks "What changed?" (optional, ≤ 500 with a counter) and sends it trimmed; only offered on the workflow page, in answer to a request for changes. Verified live as `staff_finance`: the POST carried `changeNote` and the list showed it |
+| — | `GET /documents/:id/history?page&limit` — PR #67 (`9f320d6`, live 2026-11-09): the document's change history from the audit trail (`uploaded`, `edited`, `metadata_updated`, `version_created`, `version_restored`, `deleted`), each edit with a field-level before/after. `document:view` plus clearance. Checked live as `staff_finance`: 200 | ✅ **2026-11-10 (ticket 05):** History card on `/doc/[id]` (`useDocumentHistory`, 20 a page, "Load more"). Checked live: `details` is `{ before, after }`, document fields by key and metadata by field name; version rows carry only `{ documentId }`, so the card takes the version number and note from the versions list. Verified live as `client_admin`: an urgency change, a metadata value and a revision with a note all listed |
+| `documentsService.updateMetadataBatch` | `PUT /documents/metadata/batch` `{ documents: [{ documentId, metadata }] }` — PR #67 (`4e20b93`, live 2026-11-09): mass indexing, 1–50 documents, no duplicates, each with its own values. `document_metadata:edit` (seeded for `client_admin`, and `supervisor` at department scope) plus edit access to each cabinet and view clearance; one `document.metadata_updated` audit entry per document | ✅ **2026-11-10 (ticket 08):** `/search/mass-index` via `useUpdateMetadataBatch`, in sequential batches of 50 with only the changed fields. The batch is all-or-nothing and its errors (e.g. "Invoice Amount is required") don't name the document, so rows are checked client-side first. An empty value is skipped, not stored, so a saved value can't be cleared (same for the single `PUT`). Verified live as `supervisor_finance`: three documents in one request, each audited with `batch: true, documentCount: 3` |
 | `GET /documents/:id/export`, `GET /documents/:id/print` | ✅ new in `0dab81a` — `document:export` / `document:print` plus clearance; audited as `document.exported` / `document.printed`; return the document like `GET /documents/:id` | ✅ `/print` — wired 2026-10-08 (`usePrintDocument`): the PDF viewer's Print calls it first and only prints if it succeeds; verified in a browser against the live API · ✅ `/export` — wired 2026-10-08 (`useExportDocument`), `/doc/[id]`'s Export button; **clicked through 2026-10-09**: the call returned 200 and the new tab went to the signed S3 URL |
 | `GET/POST /documents/:id/comments`, `/signatures` | ✅ both exist, real endpoints | 🟥 **deliberately unused (reverted 2026-09-18, same day)** — briefly wired as `DocumentCommentsPanel`/`DocumentSignaturesPanel` earlier the same day, then removed: product decision to keep every comment/signature scoped to the workflow trail (`POST /tasks/:id/action`'s `comment`/`approve`'s `signature`) rather than split across a second, task-independent thread. See DRIFT-08's note below and BE-16/BE-17 in `BACKEND_REQUESTS.md` |
-| `GET/POST /documents/:id/access-requests`, `/grant`, `/deny`, admin inbox `GET /documents/access-requests` | ✅ — since `3014b89` (PR #47, live by 2026-10-12) the POST body **requires** `permission: 'view' \| 'route'`, and a grant is per permission (unique on document + user + permission). A `route` grant lets the user act on the document in a workflow despite its tier; it never allows download/export/print | ✅ **DRIFT-20 fixed 2026-10-12, verified live.** Wired 2026-09-18; from `3014b89` until the fix the frontend posted only `{ reason }` and every request was refused (422 `VALIDATION_ERROR`). `/doc/[id]` asks for View access (`permission: 'view'`); the workflow page's Restricted document card offers "Open the document" and "Act on this document" tick boxes (both pre-ticked for the task's holder) and sends one request per kind, one toast each, a 409 reading "Already pending". `/admin/access-requests` shows the kind (Open / Act) and a kind-specific grant confirmation |
-| — | `DELETE /documents/:id/access-grants/:userId?permission=view\|route` (query required since `3014b89`) | No UI — nothing revokes a document grant |
+| `GET/POST /documents/:id/access-requests`, `/grant`, `/deny`, admin inbox `GET /documents/access-requests` | ✅ — since `3014b89` (PR #47, live by 2026-10-12) the POST body **requires** `permission: 'view' \| 'route'`, and a grant is per permission (unique on document + user + permission). A `route` grant lets the user act on the document in a workflow despite its tier; it never allows download/export/print | ✅ **DRIFT-20 fixed 2026-10-12, verified live.** Wired 2026-09-18; from `3014b89` until the fix the frontend posted only `{ reason }` and every request was refused (422 `VALIDATION_ERROR`). `/doc/[id]` asks for View access (`permission: 'view'`); the workflow page's Restricted document card offers "Open the document" and "Act on this document" tick boxes (both pre-ticked for the task's holder) and sends one request per kind, one toast each, a 409 reading "Already pending". `/admin/access-requests` shows the kind (Open / Act) and a kind-specific grant confirmation. **2026-11-23:** the inbox's pending total is Team Overview's Access requests count, for anyone holding `document_access_request:view` (verified live: 4 for the Finance supervisor) |
+| — | `DELETE /documents/:id/access-grants/:userId?permission=view\|route` (query required since `3014b89`) | ✅ **Wired 2026-11-11 (ticket 11, verified live in Edge):** **Revoke** on approved rows of `/admin/access-requests` (`document_access_request:revoke`, held by `client_admin`), with a confirm. Gate: `requirePermission('document_access_request', 'revoke')` only, no confidentiality or cabinet check. Deletes the grant. **Since backend `142be0b` (PR #71, live 2026-11-12)** it also sets the matching approved requests to `revoked` in the same transaction, so request `status` is `pending \| approved \| denied \| revoked` and both request lists accept `status=revoked`; grants revoked before that deploy keep `approved` (no backfill), and revoking one is 404 "Access grant not found", shown as "already revoked". **Frontend 2026-11-13 (`backend-dev-2026-11-12/05`, verified live):** a revoked row reads Revoked (grey badge, "Approved · <time>", no button) and the status filter offers Revoked. Checked: `staff_finance` 200 after grant, 403 after revoke, then a new request from `/doc/[id]` (201): only a pending request blocks another |
 | `DELETE /documents/:id` (archive) | ✅ | ✅ wired — "Archive document" in `/doc/[id]`'s overflow menu (`useArchiveDocument`) |
 | `POST /documents/:id/versions/:versionId/restore` | ✅ | ✅ wired — "Restore" in `DocumentVersionsPanel` (`useRestoreDocumentVersion`). Both rows were stale here — caught in passing 2026-09-18, not otherwise part of that day's work |
 
@@ -1107,21 +1291,26 @@ Legend: ✅ works · ⚠️ exists on one side only · 🔴 called but missing/w
 
 | Frontend call | Backend route | Status |
 |---|---|---|
-| `GET/POST /workflows`, `GET/PATCH /workflows/:id` | ✅ — since `3014b89` a stage may carry `department_id` (alone, or with `role`; never with `user_id`); create, update and publish check that the department exists (422). **PR #52 (live 2026-10-15):** optional `sub_department_id`, a direct child of `department_id` (422 `WORKFLOW_SUB_DEPARTMENT_MISMATCH` otherwise); the task's `assignedDepartmentId` is then the child | ✅ — **department-only stages since 2026-10-13, verified live**. **2026-10-16 (verified live):** Department picks a top-level department, then optionally one of its sub-departments, saved as `department_id` + `sub_department_id`; Role takes an optional department the same way (role + department), and "Any department" clears both. Stages saved earlier with a sub-department in `department_id` alone are read as the pair (no false "unsaved") and saved that way. One department per stage, matched exactly: a parent doesn't include its sub-departments (product decision 2026-10-16, superseding spec Q2's answer). Department labels, here and in task holder labels (`useDepartmentNames`), show the path ("Operations › Finance"): names can repeat across trees. Tasks: `assignedDepartmentId` drives "is this my task" (`isTaskForUser`, the backend's rule, with the department from `/auth/me`) and the holder label ("Finance", "supervisor · Finance") on the workflow page, the Monitor drawer and the reassign dialogs. Matching is exact: a stage for Operations doesn't reach Operations › Finance |
-| `POST /workflows/:id/publish` `/archive` | ✅ | ✅ |
+| `GET/POST /workflows`, `GET/PATCH /workflows/:id` | ✅ — since `3014b89` a stage may carry `department_id` (alone, or with `role`; never with `user_id`); create, update and publish check that the department exists (422). **PR #52 (live 2026-10-15):** optional `sub_department_id`, a direct child of `department_id` (422 `WORKFLOW_SUB_DEPARTMENT_MISMATCH` otherwise); the task's `assignedDepartmentId` is then the child. **PR #62 (live 2026-11-03):** `dynamic_assignee: 'submitter_manager'`, never combined with `user_id`/`role`/a department (422); each time a document enters that stage the task goes to its submitter's `managerId` (422 `WORKFLOW_ASSIGNEE_INVALID` if they have none), delegation applied as for `user_id`. **PR #75 (`b9c2d6c`, live 2026-11-20):** `group_id`, a user group, never combined with any other assignment (422). Starting or routing into the stage is a 422 when the group is missing, inactive or empty (`WORKFLOW_GROUP_NOT_FOUND` / `_INACTIVE` / `_NO_ELIGIBLE_MEMBERS`) | ✅ — **department-only stages since 2026-10-13, verified live**. ⚠️ **No group option yet (2026-11-20):** the designer and the workflow page's stage list label a `group_id` stage "User group", but the designer can't set one, and editing such a stage's assignment there would replace it. **Submitter's manager (2026-11-03, ✅ clicked through by the product owner 2026-11-03):** Assign to → **Manager** saves `dynamic_assignee` and clears the other assignment fields; the canvas and the workflow page's stage list read "Submitter's manager". Checked against live: a draft with such a stage saved (201), mixing it with a role was a 422, the draft was deleted. **2026-10-16 (verified live):** Department picks a top-level department, then optionally one of its sub-departments, saved as `department_id` + `sub_department_id`; Role takes an optional department the same way (role + department), and "Any department" clears both. Stages saved earlier with a sub-department in `department_id` alone are read as the pair (no false "unsaved") and saved that way. One department per stage, matched exactly: a parent doesn't include its sub-departments (product decision 2026-10-16, superseding spec Q2's answer). Department labels, here and in task holder labels (`useDepartmentNames`), show the path ("Operations › Finance"): names can repeat across trees. Tasks: `assignedDepartmentId` drives "is this my task" (`isTaskForUser`, the backend's rule, with the department from `/auth/me`) and the holder label ("Finance", "supervisor · Finance") on the workflow page, the Monitor drawer and the reassign dialogs. Matching is exact: a stage for Operations doesn't reach Operations › Finance **List paging (2026-10-20, verified live):** `GET /workflows` returns 20 per page by default and takes `status`, `search` (name contains) and `limit` ≤ 100. Two callers read only the default first page, which on the live tenant held 19 archived workflows: the designer's dropdown (replaced by the `/admin/workflows` list) and the "Route to workflow" picker (`useRouteToWorkflow`), which filtered that page to published ones and so offered staff 1 of 12. The picker now asks for `status=published&limit=100` and lists all 12 |
+| `POST /workflows/:id/publish` `/archive` | ✅ — publish takes only a `draft` (409 `WORKFLOW_NOT_DRAFT`), archive only a `published` one (409 `WORKFLOW_NOT_PUBLISHED`). **PR #59 (live 2026-10-26):** publish takes only the **latest** draft of its family (409 `WORKFLOW_VERSION_CONFLICT`) and, in the same serializable transaction, archives the version that was published (409 `WORKFLOW_PUBLISH_CONFLICT` on a race) | ✅ — since 2026-10-20 the designer offers Archive only on a published workflow and Publish never on an archived one; both used to be offered and 409. **2026-10-26 (verified live):** when another version is active, Publish asks first ("v1 is active now and will be archived…"); `usePublishWorkflow` refreshes every cached workflow, since the old version changes too |
+| `DELETE /workflows/:id` | ✅ — PR #55 (live 2026-10-20): **204**; only a `draft` that was never started (409 `WORKFLOW_NOT_DRAFT` / `CONFLICT`); `workflow:edit`; audited `workflow.deleted` | ✅ wired 2026-10-20, verified live — "Delete draft" in the designer's ⋮ menu, drafts only, with a confirm that says it's permanent |
+| `POST /workflows/:id/unarchive` | ✅ — PR #55 (live 2026-10-20): back to `published`, keeping `version` and `publishedAt`; re-checks stage departments (422 if one was deleted); `workflow:archive`; audited `workflow.unarchived`. **PR #59 (live 2026-10-26):** only the family's **latest** version, and only while no version is published (409 `WORKFLOW_VERSION_CONFLICT`) | ✅ wired 2026-10-20, verified live — "Unarchive" replaces Publish on an archived workflow. The 422 toast says to clone the workflow and fix the stage in the copy (only drafts can be edited) instead of showing the raw department id |
+| `POST /workflows/:id/versions`, `GET /workflows/:id/versions`, `GET /workflows/:id/versions/latest-published` | ✅ — PR #59 (live 2026-10-26, in the live Swagger). Every definition has a `familyId` shared by its versions (`(familyId, version)` unique; the migration gave each existing workflow its own family). `POST` copies the latest **published** version into a draft numbered v+1 (`workflow:create`, 201; 409 `WORKFLOW_VERSION_NOT_LATEST` / `WORKFLOW_NOT_PUBLISHED` / `WORKFLOW_VERSION_CONFLICT`; re-checks stage departments; audited `workflow.version_created`). `GET …/versions` lists the family newest first (`page`, `limit` ≤ 100); `…/latest-published` returns the active one or 404 (`workflow:view`). `GET /workflows` still lists every version as its own row; since PR #60 (`6ced046`, live 2026-10-28) each row also carries the family's `latestVersion` and `publishedVersion` (or null) | ✅ wired 2026-10-26, verified live (`client_admin`, throwaway "ZZ versioning test (throwaway)", both versions left archived): ⋮ → **New version** on a published workflow (201, opens draft v2); on v1 it then reads **Open draft v2**; a version picker (`useWorkflowVersions`, `limit=100`) sits beside the status badge once there are two; Unarchive is disabled, with the reason on hover, on a version that isn't the latest. `…/latest-published` isn't called. **2026-10-28 (verified live):** the `/admin/workflows` list uses `latestVersion` / `publishedVersion` to label a replaced version "Replaced by vN" and disable its Unarchive |
 | `GET /workflow-instances`, `GET /workflow-instances/:id` | ✅ — since PR #51 (live 2026-10-14) the list also takes `departmentId` (instances with a document in a cabinet of that department); a **department-scoped** caller passing someone else's department gets 403 `WORKFLOW_DEPARTMENT_SCOPE_FORBIDDEN`, while at `own` scope a requested department only narrows the participant list. Since `919d0ef` an instance has `documents[]` and no `documentId`/`currentStage`/`stageDueAt`; the list doesn't return per-document executions (DRIFT-19). Since `3014b89`: each document carries `isLocked` + `access`, Restricted documents redacted to that title; and at `own` scope visibility follows task assignment only (direct, role, role + department, department), no longer document ownership (**DRIFT-22**). Attaching to a *pending* workflow is limited to the first-stage assignee or `global` scope | ✅ reshaped 2026-10-07 (DRIFT-19), not verified live. ✅ **DRIFT-21** fixed 2026-10-12: restricted entries render (lock tab, request card, no fetch) and stage actions cover only documents with Action access; verified live **PR #50 (live 2026-10-13):** the list returns each document's active `executions` (stage, status, `stageDueAt`) and redacts documents the caller can't view (`isLocked`, `access`, "Restricted document"); the detail returns every attached document. The list defaults to `scope=mine` (workflows the caller holds a task in), and `scope=all` is a **403** for anyone whose `workflow_instance:view` is `own`. The Workflow Monitor and `/doc/[id]`'s Workflows card sent no scope, so a client admin's Monitor was empty; since 2026-10-13 both send `scope=all` with oversight (department/global) and `mine` otherwise (verified live: admin Monitor 0 → 4 in progress, supervisor 3 for their department, staff `/doc/[id]` still 200). Stage and Next due columns fill from `executions`. **2026-10-14 (verified live):** the Monitor sends `departmentId` — from `?dept=` (the management dashboards' new **Workflows** / **View workflows** links) or its Department picker — but only for a viewer whose `workflow_instance:view` is `global`; a department-scoped viewer gets no picker and a foreign `?dept=` is ignored, so it can't trip the 403 |
-| ~~`POST /workflow-instances/start`~~ | now the two-call `POST /workflow-instances` **then** `POST /:instanceId/start`; since `919d0ef` the create body is `{ workflowDefinitionId, documents: [{ documentId, comment? }] }` | ✅ **DRIFT-09 resolved**; body updated 2026-10-07 — documents routed together go into one workflow (DRIFT-19). **Who may route what (2026-10-16, verified live):** create checks each document against the caller's `workflow_instance:create` scope: any document at `global` (client_admin), only documents they uploaded at `own` (staff, management, internal_auditor), and at `department` one whose cabinet is in their department; otherwise 403 `WORKFLOW_INSTANCE_CREATE_FORBIDDEN`. `useRouteToWorkflow` now applies the `own` rule (`mayRouteDocument`): the document page disables "Route to workflow" on someone else's document, and a Search/Cabinets selection leaves those out with a note. `department` is left to the backend. Before, staff got the 403 after picking a workflow |
+| ~~`POST /workflow-instances/start`~~ | now the two-call `POST /workflow-instances` **then** `POST /:instanceId/start`; since `919d0ef` the create body is `{ workflowDefinitionId, documents: [{ documentId, comment? }] }`. **PR #62 (live 2026-11-03):** each document may carry `submitterId`, required when any stage uses `submitter_manager` (422 `WORKFLOW_SUBMITTER_REQUIRED`). `own` scope may name only themselves, `department` someone in their department, `global` anyone (403 `WORKFLOW_SUBMITTER_FORBIDDEN`). ⚠️ The manager is resolved only at `start`, so a submitter with no manager leaves a `pending` instance behind; it blocks routing that document to that workflow again (409 `WORKFLOW_INSTANCE_ALREADY_EXISTS`), `close` refuses `pending`, and an `own`-scope caller can't list it (no task yet) — backend ask | ✅ **DRIFT-09 resolved**; body updated 2026-10-07 — documents routed together go into one workflow (DRIFT-19). **Who may route what (2026-10-16, verified live):** create checks each document against the caller's `workflow_instance:create` scope: any document at `global` (client_admin), only documents they uploaded at `own` (staff, management, internal_auditor), and at `department` one whose cabinet is in their department; otherwise 403 `WORKFLOW_INSTANCE_CREATE_FORBIDDEN`. `useRouteToWorkflow` now applies the `own` rule (`mayRouteDocument`): the document page disables "Route to workflow" on someone else's document, and a Search/Cabinets selection leaves those out with a note. `department` is left to the backend. Before, staff got the 403 after picking a workflow. **Submitter (2026-11-03, ✅ clicked through by the product owner 2026-11-03):** when the chosen workflow has a `submitter_manager` stage, the modal shows **Submitted for**: the router themself at `own` scope, a `UserPicker` (department-filtered at `department` scope) for callers with `user:view`. Every document is sent with that `submitterId`. Callers with `user:view` get a `GET /users/:id` check first, refusing a submitter with no manager before the pending instance can be created; a `WORKFLOW_ASSIGNEE_INVALID` from `start` is reworded to say who has no manager |
 | `POST /workflow-instances/:id/hold` `/resume` `/close` | ✅ | ✅ |
-| `GET /tasks`, `GET /tasks/:id` | ✅ — since `919d0ef` no `Task.dueAt`; documents come through `documents[].workflowDocumentExecution`, and only `/:id` carries their stage and deadline (DRIFT-19). Since `3014b89`: tasks carry `assignedDepartmentId`; `/:id` returns **every** document, each with `access: { canView, canRoute, canRequestView, canRequestRoute }`, and a document the caller can't view comes back as "Restricted document" with null confidentiality, cabinet and version (before, it was left out). Acting on a document above your tier needs a `route` grant | ✅ reshaped 2026-10-07, not verified live. ✅ **DRIFT-21, fixed 2026-10-12** — the workflow page reads `access`, shows Restricted documents as lock tabs with the request card and never fetches them; `ConfBadge`/`UrgBadge` render nothing for a null level. Verified live (staff: no `GET /documents/:id` for the restricted one, no error; client admin: unchanged). Stage actions cover only documents with Action access (`canRoute`) and name them explicitly whenever any is held back; close and delegate (whole-task) are disabled meanwhile. Verified live: approving the viewable document of a two-document task returned 200, the restricted one stayed at the stage in a new task for the same user (before PR #52). **PR #52 (live 2026-10-15):** a partial action keeps the same task open with the rest; `/:id` still lists the actioned documents, with `actionedAt` and `canRoute`/`canRequestRoute` false (the lists drop them). **2026-10-16:** the workflow page treats those as done ("· Done" tab; out of the actions, the held-back count and the deadline) instead of as needing Action access, which also disabled Delegate and Close. A Restricted document has no `actionedAt`, so it counts as done once its execution has left the task's stage (backend ask T2). Verified in the browser on task `27f8a97d…` with `GET /tasks/:id` edited to mark one document actioned (no live partial action made); the unfixed page showed "One document needs Action access". Open backend bug T3: sending an actioned document back to a stage whose task is still open 409s **PR #50 (live 2026-10-13):** `GET /tasks` and `/tasks/approvals` return each document's `currentStage`, `status`, `stageDueAt` (W1), accept `sort=createdAt\|dueAt` and `overdue=true\|false`, and redact documents the caller can't view like `/:id` does. Task rows show the deadline (only on open tasks — a closed task's documents have moved to someone else's stage) and "Overdue" past it; verified live. **2026-10-14 (verified live):** `/staff/tasks` sends `overdue=true` for Overdue, `status=pending&overdue=false` for Pending / In Progress / On Hold (split by `taskStatusLabel`), and `sort=dueAt` for "Sort: Due date", so those cover every task rather than the one page fetched. Before, In Progress and On Hold sent `status=in_progress`/`on_hold`, which aren't task statuses — a 400 `VALIDATION_ERROR`, shown as "Failed to load tasks" |
-| `POST /tasks/:id/action` | ✅ | ✅ — `request_changes` sends `documents: [{documentId}]` from the workflow page's document picker since 2026-10-02 (**DRIFT-18** fixed; the field became required in `edms-backend` `5144fc7`). Not yet verified e2e |
-| — | `POST /workflow-instances/:id/documents` `{documentId, comment?}` (`5144fc7`) | ✅ wired — "Mark reviewed" attaches the reviewer's documents through it (`useWorkflowTaskActions`); optional since 2026-10-16 (the `review` action never required any). *This row said "no UI yet"; stale, corrected 2026-10-07* |
-| `PATCH /tasks/:id/reassign` | ✅ | ✅ |
-| `GET /tasks/approvals` | ✅ — refused (403 `TASK_APPROVAL_QUEUE_FORBIDDEN`) to anyone whose `task:view` is `own` | ✅ — `/supervisor/approvals`, and the sidebar badge. **2026-10-13:** the badge and the nav item require `task:action` *and* `task:view` at department or wider; before, the badge fired for anyone with `task:action`, so staff got a hidden 403 on every page. Verified live: no request for staff, badge still 1 for the Finance supervisor |
-| `GET /sla/outcomes/summary` | ✅ PR #50 (live 2026-10-13, `task:view`): on-time vs late stage results from `workflow_sla_outcomes` over `from`–`to` (UTC dates), optional `groupBy=user\|department\|stage`, `departmentId`, `userId`; `own` scope is limited to the caller | ✅ wired 2026-10-13, verified live — staff dashboard "SLA compliance (30d)" and My Performance (rate, on time, breached; 88% = 7 of 8 for the Finance staff fixture). `/supervisor/performance` since 2026-10-13 (`groupBy=user`, plus the previous 30 days for the change; verified live: team 79%, 11 of 14). Not yet on the management pages |
-| `GET /sla/breaches` | ✅ (`workflow_instance:view`) | ✅ wired — staff dashboard Overdue tile, My Tasks, My Performance. *Row missing from this matrix until 2026-10-08* |
+| `GET /tasks`, `GET /tasks/:id` | ✅ — since `919d0ef` no `Task.dueAt`; documents come through `documents[].workflowDocumentExecution`, and only `/:id` carries their stage and deadline (DRIFT-19). Since `3014b89`: tasks carry `assignedDepartmentId`; `/:id` returns **every** document, each with `access: { canView, canRoute, canRequestView, canRequestRoute }`, and a document the caller can't view comes back as "Restricted document" with null confidentiality, cabinet and version (before, it was left out). Acting on a document above your tier needs a `route` grant. **PR #75 (live 2026-11-20):** tasks carry `assignedGroupId` (no group name); a group task has no assignee, role or department and belongs to every active member of the active group. `scope=mine` lists it for them, and `/tasks/approvals` includes it when a member holds an approval role. **PR #76 (live 2026-11-23, BE-32):** tasks also carry `assignedGroup { id, name }`, and `GET /tasks`, `/tasks/approvals`, `/tasks/:id` and `GET /workflow-instances/:id` add `canAction` per task: workflow `in_progress`, task `pending`/`escalated`, the caller holds `task:action`, and the task is theirs (active member of an active group, the assignee, or role/department as before). Document-level access is still checked by the action itself. **PR #77 (live 2026-11-23, BE-31):** `search` (≤120 chars) matches the task's `stage`, the workflow name, or a document title, applied before paging; a document the caller can't view matches only as "Restricted document". `stage` is the stage **id** (`stage_1789748379694` for designer stages), not its name | ✅ reshaped 2026-10-07, not verified live. **Group tasks (2026-11-20; reworked 2026-11-23; ✅ verified live 2026-11-23 in Edge: Finance Invoice Workflow v2 (Staff Review → the Reviewers group, Supervisor Approve unchanged) with "INV 2026 2117 invoice" filed and routed by Tolu Finance. Both members (`staff_finance`, `supervisor_finance`) got the task with `canAction: true` and the group name; non-members did not. Tolu marked it reviewed, which closed it for both; the Finance Supervisor approved; workflow and document closed):** a task with `assignedGroupId` counts as the caller's when the backend's `canAction` is true (`isTaskForUser`); other tasks keep the local check, which tells "Assigned to …" apart from a missing permission. The extra `GET /tasks?workflowInstanceId=` it used to make is gone (verified live 2026-11-23 as `staff_finance`: no such request, own task's actions still offered). Holder labels show `assignedGroup.name`, "User group" only if it's missing. ✅ **DRIFT-21, fixed 2026-10-12** — the workflow page reads `access`, shows Restricted documents as lock tabs with the request card and never fetches them; `ConfBadge`/`UrgBadge` render nothing for a null level. Verified live (staff: no `GET /documents/:id` for the restricted one, no error; client admin: unchanged). Stage actions cover only documents with Action access (`canRoute`) and name them explicitly whenever any is held back; close and delegate (whole-task) are disabled meanwhile. Verified live: approving the viewable document of a two-document task returned 200, the restricted one stayed at the stage in a new task for the same user (before PR #52). **PR #52 (live 2026-10-15):** a partial action keeps the same task open with the rest; `/:id` still lists the actioned documents, with `actionedAt` and `canRoute`/`canRequestRoute` false (the lists drop them). **2026-10-16:** the workflow page treats those as done ("· Done" tab; out of the actions, the held-back count and the deadline) instead of as needing Action access, which also disabled Delegate and Close. A Restricted document has no `actionedAt`, so it counts as done once its execution has left the task's stage (backend ask T2). Verified in the browser on task `27f8a97d…` with `GET /tasks/:id` edited to mark one document actioned (no live partial action made); the unfixed page showed "One document needs Action access". ✅ **Backend ask T3 fixed** (edms-backend `3832e4b`, PR #54; verified live 2026-10-20): sending an actioned document back to a stage whose task is still open reuses that task and re-opens the document there (`actionedAt: null`, actionable again); before, a 409. Checked on a throwaway two-document workflow: partial review at A, Request changes at B → 200, one open task at A holding both, and the workflow page shows the returned document with its changes-requested marker, not "· Done". **PR #50 (live 2026-10-13):** `GET /tasks` and `/tasks/approvals` return each document's `currentStage`, `status`, `stageDueAt` (W1), accept `sort=createdAt\|dueAt` and `overdue=true\|false`, and redact documents the caller can't view like `/:id` does. Task rows show the deadline (only on open tasks — a closed task's documents have moved to someone else's stage) and "Overdue" past it; verified live. **2026-10-14 (verified live):** `/staff/tasks` sends `overdue=true` for Overdue, `status=pending&overdue=false` for Pending / In Progress / On Hold (split by `taskStatusLabel`), and `sort=dueAt` for "Sort: Due date", so those cover every task rather than the one page fetched. Since 2026-11-20 the Staff Dashboard's My Tasks card also sends `order=desc` with `sort=createdAt` ("Newest first"). **2026-11-23 (verified live as `staff_finance`):** the card sends `search` (debounced 300 ms) and pages on the server, 10 a page (`page=2&limit=10` → 11–20 of 47; "standard" → one request, 4 results). `GET /tasks` has no urgency filter, so with Urgency set it fetches the first 100 matches and filters those, with a note past 100. Search matches the stage id, not its name (BE-34), so the placeholder offers document or workflow only. Before, In Progress and On Hold sent `status=in_progress`/`on_hold`, which aren't task statuses — a 400 `VALIDATION_ERROR`, shown as "Failed to load tasks" |
+| `POST /tasks/:id/action` | ✅ — **PR #72 (`9497fae`, live 2026-11-13, BE-27):** the actor must be able to view every selected document, else 403 `TASK_DOCUMENT_VIEW_FORBIDDEN`; the tier and grant checks still run after it. PR #73 (`9bdb9a6`) gave parallel routing a longer transaction timeout (BE-28). **PR #75:** `delegate` on a group task is a 409 `TASK_GROUP_DELEGATION_NOT_ALLOWED`; any active group member may act | ✅ — since 2026-11-20 Delegate is disabled on a group task, with the reason on hover (not verified live). The workflow page offers actions only when `canView && canRoute` (DRIFT-25), so the 403 shouldn't be reachable from the UI; BE-27's 403 verified live 2026-11-16 (DRIFT-25). `request_changes` sends `documents: [{documentId}]` from the workflow page's document picker since 2026-10-02 (**DRIFT-18** fixed; the field became required in `edms-backend` `5144fc7`). Not yet verified e2e |
+| — | `POST /workflow-instances/:id/documents` `{documentId, submitterId?, comment?}` (`5144fc7`; `submitterId` PR #62, same rules as create) | ✅ wired — "Mark reviewed" attaches the reviewer's documents through it (`useWorkflowTaskActions`); optional since 2026-10-16 (the `review` action never required any). *This row said "no UI yet"; stale, corrected 2026-10-07*. **2026-11-03 (✅ clicked through by the product owner 2026-11-03):** on a workflow with a `submitter_manager` stage it sends the submitter of the task's documents (`GET /tasks/:id` returns `submitterId` since PR #62) |
+| `PATCH /tasks/:id/reassign` | ✅ — **PR #75:** also takes a group task; the replacement goes to the one user, with role, department and group cleared | ✅ |
+| `GET /tasks/approvals` | ✅ — refused (403 `TASK_APPROVAL_QUEUE_FORBIDDEN`) to anyone whose `task:view` is `own` | ✅ — `/supervisor/approvals` (`sort=dueAt` since 2026-10-20; it was oldest first), and the sidebar badge. **2026-10-13:** the badge and the nav item require `task:action` *and* `task:view` at department or wider; before, the badge fired for anyone with `task:action`, so staff got a hidden 403 on every page. Verified live: no request for staff, badge still 1 for the Finance supervisor. **2026-11-23:** Team Overview's Approvals count (`scope=all&status=pending&limit=1`, shown only when `/supervisor/approvals` would open); verified live, 2 for the Finance supervisor |
+| `GET /sla/outcomes/summary` | ✅ PR #50 (live 2026-10-13, `task:view`): on-time vs late stage results from `workflow_sla_outcomes` over `from`–`to` (UTC dates), optional `groupBy=user\|department\|stage`, `departmentId`, `userId`; `own` scope is limited to the caller | ✅ wired 2026-10-13, verified live — staff dashboard "SLA compliance (30d)" and My Performance (rate, on time, breached; 88% = 7 of 8 for the Finance staff fixture). `/supervisor/performance` since 2026-10-13 (`groupBy=user`, plus the previous 30 days for the change; verified live: team 79%, 11 of 14). Team Overview since 2026-11-23 (this and the previous 30 days, no `groupBy`; verified live: 69%, from 86%). Not yet on the management pages |
+| `GET /sla/breaches` | ✅ (`workflow_instance:view`). Since `99a059f` (on `dev` 2026-10-28) an overdue breach on a stage whose breach action is `escalate` also moves a `pending` task to `escalated`; before, only the breach row was written | ✅ wired — staff dashboard Overdue tile, My Tasks, My Performance. *Row missing from this matrix until 2026-10-08*. The `escalated` status feeds `/supervisor/approvals`' Escalated tab (not verified live) |
 | `GET/PATCH /sla/configuration` | ✅ (`workflow:view` / `workflow:edit`) | ✅ wired 2026-10-08, confirmed in testing 2026-10-08 — `/admin/policies` → Urgency & SLA (`SlaSettingsPanel`). Only changed fields are sent |
 | `GET/POST /sla/holidays`, `DELETE /sla/holidays/:holidayId` | ✅ (`workflow:view` / `workflow:edit`) | ✅ wired 2026-10-08, confirmed in testing 2026-10-08 — same tab, Holidays card |
-| `GET/POST /delegations`, `POST /delegations/:id/end` | ✅ | ✅ wired — `/delegations` (344 lines) exists; this row was stale, caught 2026-09-18 while investigating DRIFT-11 |
+| `GET/PUT/PATCH /settings/watermark`, `POST /settings/watermark/preview`, `POST /settings/watermark/reset` | ✅ PR #78 (`d184dd7`, live 2026-11-25). Global `workflow:edit` for every route, the read included: 200 for `client_admin` and `schulltech_admin`, 403 for `auditor` and `staff_finance`. All three off is 422 | ✅ wired 2026-11-25 — `/admin/policies` → Watermark (`WatermarkSettingsPanel`), verified live in Edge 2026-11-25 as `client_admin`: load, preview, save, reload, reset; with only the name saved, a PDF, a PNG and a scan carried only the name; defaults restored afterwards. `PATCH` is not used. Saves and resets are in the audit trail, but its Detail column shows the first two metadata keys (`ip`, `userAgent`), so the chosen fields are only in the cell's tooltip |
+| `GET/POST /delegations`, `POST /delegations/:id/end` | ✅ — since `436ea83` (on `dev` 2026-10-29) a delegation in effect also moves the delegator's open tasks to the delegate: new assignments at once, existing ones through the `delegation-reconcile` worker (every `DELEGATION_RECONCILE_INTERVAL_MS`). Only tasks whose pending documents all fall inside the delegation's scope move | ✅ wired — `/delegations` (344 lines) exists; this row was stale, caught 2026-09-18 while investigating DRIFT-11 |
+| `GET /delegations/eligible-users?search=` | ✅ new in `436ea83`, live (checked 2026-10-29 as `staff_finance`): active users other than the caller, name/email match, max 20, `{id,name,email}`. Needs `delegation:create`, not `user:view`; `search` must be 2–100 characters | ✅ wired 2026-10-29 — `/delegations` "Delegate to" (`DelegatePicker`, `useEligibleDelegates`); one typed character sends nothing. **Since 2026-11-05 also the workflow page's Delegate dialog** (the task `delegate` action accepts any active user, which is what this returns), so staff without `user:view` can delegate |
 | — | `GET /workflow-history`, `GET /workflow-history/:id` | ✅ wired — the activity trail (`WorkflowHistoryTimeline`), and since 2026-10-07 each document's live stage and deadline (`useWorkflowDocumentPositions`). *This row said "no UI at all"; stale, corrected 2026-10-07* |
 
 **DRIFT-09 — ✅ RESOLVED (verified 2026-09-04).**
@@ -1141,16 +1330,26 @@ consumed at `src/app/(app)/staff/cabinets/page.tsx:53`.
 > ✅ ~~**Two of the compounding problems remain.** The endpoint still performs
 > **no authorization check** (DRIFT-05), and the assignee is still **never notified**
 > (DRIFT-10)~~ — both resolved: authorization 2026-09-04 (DRIFT-05) and `task.assigned`
-> notifications 2026-09-21 (DRIFT-10). Re-checked 2026-10-15. What blocks routing today
-> is DRIFT-14.
+> notifications 2026-09-21 (DRIFT-10). Re-checked 2026-10-15. ~~What blocks routing today
+> is DRIFT-14.~~ *Re-tested 2026-10-16: nothing blocks routing on the live tenant; DRIFT-14 is
+> a seed-only gap.*
+
+### User groups *(backend PR #75, `b9c2d6c`, live 2026-11-20; PR #76, `34a98d6`, live 2026-11-23; UI 2026-11-23)*
+
+| Frontend call | Backend route | Status |
+|---|---|---|
+| `userGroupsService.getAll` / `.create` | `GET /user-groups` (`workflow:view`): up to 100 groups, newest first, each with `_count.members` and `_count.assignedTasks`, no member list. `POST /user-groups` `{ name, description? }` (`workflow:create`; 409 `USER_GROUP_ALREADY_EXISTS`) | ✅ wired 2026-11-23 (marked ✅ by the product owner 2026-11-23; adding members, the group stage and acting on it verified live, create, rename, remove and deactivate checked only against mocked responses): `/admin/user-groups` lists (verified live: empty) and `/new` creates (checked against a mocked response; live has no groups and they can’t be deleted). The designer’s Group tab lists active groups. Both permissions are seeded for `client_admin` and `schulltech_admin` only |
+| `userGroupsService.addMembers` / `.removeMember` | `POST /user-groups/:groupId/members` `{ userIds }` (1–100, active users only, 422 otherwise); `DELETE /user-groups/:groupId/members/:userId` (409 `GROUP_LAST_ELIGIBLE_MEMBER` while the group has active tasks). Both `workflow:create`; without `global` scope only the group's creator may manage it (403 `GROUP_ACCESS_DENIED`). Audited `user_group.members_added` / `_removed` | ✅ wired 2026-11-23 (marked ✅ by the product owner 2026-11-23; adding members, the group stage and acting on it verified live, create, rename, remove and deactivate checked only against mocked responses) on `/admin/user-groups/[groupId]` (Add members, Remove), against mocked responses. *Was:* No route reads a group's members, renames or deactivates a group, or deletes one (`user_group.updated` / `.deleted` are audit actions with no route), so a groups page can't show who is in one (BE-32) — *superseded by PR #76, next rows* |
+| `userGroupsService.getById` / `.update` | **PR #76:** `GET /user-groups/:groupId` (`workflow:view`, no creator check): the group with `_count` and `members: [{ id, name, email, status }]`, oldest first; 404 `USER_GROUP_NOT_FOUND`. `PATCH /user-groups/:groupId` `{ name?, description?, isActive? }` (at least one; `.strict()`; `workflow:create`, creator-only without `global` scope, 403 `GROUP_ACCESS_DENIED`): 409 `USER_GROUP_ALREADY_EXISTS` on a taken name, 409 `USER_GROUP_HAS_ACTIVE_TASKS` when deactivating a group with open tasks. Audited `user_group.updated`. Still no delete | ✅ wired 2026-11-23 (marked ✅ by the product owner 2026-11-23; adding members, the group stage and acting on it verified live, create, rename, remove and deactivate checked only against mocked responses): the group page (members, Deactivate / Reactivate) and `/edit` (sends only changed fields). Route checked live 2026-11-23 as `client_admin` (404 on an unknown id); the UI against mocked responses |
 
 ### Identity
 
 | Frontend call | Backend route | Status |
 |---|---|---|
-| `GET/POST /users`, `GET/PATCH/DELETE /users/:id` | ✅ — since PR #49 (live 2026-10-13) a user is `pending` from an emailed invitation until they set a password (then `active`); `invitedAt` records the first invitation; `?status=pending` filters. Existing invited users without a password were migrated to `pending` | ✅ — `/admin/users` shows Pending with the invitation date, filters by it, offers Resend invite and no Activate for them; "Invite user" toasts "Invitation sent to …". Verified live 2026-10-13 |
-| `GET /users?search=` (name or email, case-insensitive; backend PR #48) | ✅ | ✅ wired 2026-10-13: `/admin/users` search box, and `UserPicker` (Delegations "Delegate to"). The actor filter on `/admin/audit` and `/auditor/trail` is `UserSearchCombobox` since 2026-10-16: a search box that queries from the third character. Results stay inside the caller's `user:view` scope |
+| `GET/POST /users`, `GET/PATCH/DELETE /users/:id` | ✅ — since PR #49 (live 2026-10-13) a user is `pending` from an emailed invitation until they set a password (then `active`); `invitedAt` records the first invitation; `?status=pending` filters. Existing invited users without a password were migrated to `pending`. **PR #62 (live 2026-11-03):** `managerId` on create and update (`null` clears it), returned on every user; the manager must be active, a cycle or yourself is a 409, and an `own`-scope editor can't change it (403) | ✅ — `/admin/users` shows Pending with the invitation date, filters by it, offers Resend invite and no Activate for them; "Invite user" toasts "Invitation sent to …". Verified live 2026-10-13. **Reports to (2026-11-03, ✅ clicked through by the product owner 2026-11-03):** the invite/edit modal has a **Reports to** picker (active users, never the user themself, "No manager" clears), sent on create and only when changed on edit; a **Reports to** column names each manager (`GET /users/:id`, cached; a line under Role & department since 2026-11-23). Checked against live on `staff_finance`: set (200), self (409), cleared again (200). **Two-step (2026-11-13, `backend-dev-2026-11-12/03`, verified live):** PR #71 added `mfaRequired` + `mfaEnabled` to every user row and `mfaRequired` to `POST /users` and `PATCH /users/:id` (refused at `own` scope, 403 `MFA_REQUIREMENT_ADMIN_ONLY`; audited `user.mfa_required` / `user.mfa_requirement_removed`); PR #72 added `mfaMethod` and `phoneNumber`. `/admin/users` has a **Two-step** column (On · method / Not set up / Off, plus Required; under Status since 2026-11-23), **Require two-step** / **Stop requiring two-step** with a confirm (not on your own row), and a **Require two-step sign-in** box on the invite form. 🟨 `phoneNumber` wired 2026-11-16, not verified (§7 `/auth/mfa/phone/*` row): a **Mobile number** field for global admins, sent only when changed; a number can't be removed (the API takes no `null`), and a change is refused (409 `MFA_SMS_RESET_REQUIRED`) while the user signs in by SMS, so the field is locked then |
+| `GET /users?search=` (name or email, case-insensitive; backend PR #48) | ✅ | ✅ wired 2026-10-13: `/admin/users` search box, and `UserPicker` (Delegations "Delegate to" until 2026-10-29, when it moved to `GET /delegations/eligible-users`). The actor filter on `/admin/audit` and `/auditor/trail` is `UserSearchCombobox` since 2026-10-16: a search box that queries from the third character. **Since 2026-11-05 every user picker searches:** cabinet and folder grant forms, circular audience (`UserMultiPicker`), workflow designer, and the supervisor reassign dialogs (`departmentId` + `status=active`). `useAllUsers` / `usersService.getAllPages` (walked every page) were deleted. Results stay inside the caller's `user:view` scope |
 | `POST /users/:id/roles`, `DELETE /users/:id/roles/:roleId` | ✅ | ✅ |
+| — | **PR #77 (live 2026-11-23):** `POST /users/import` (`multipart/form-data`, field `file`, `.csv` or `.xlsx`, ≤ 2 MB, ≤ 1000 rows; `?dryRun=true` checks without creating) and `GET /users/import/template?format=xlsx\|csv`, both `user:create` (`client_admin` in the matrix). Columns `Email`, `Name` required; `Department`, `Roles` (`;`-separated), `Manager Email`, `Phone Number`, `Status`, `MFA Required` optional; an unknown header rejects the file. Same rules as `POST /users`; valid rows are created `pending` and the rest skipped, every row reported `created`/`failed` with its errors. Invitations go through the `user-invitation` queue (`invitationsQueued: false` if Redis doesn't answer in 5 s). One `user.created` audit entry per user, `source: bulk_import` | ⚠️ backend only. The CSV template downloads on live (2026-11-23, `client_admin`) |
 | `POST /users/:id/invitation` | ✅ — since PR #49 accepts `pending` or `active` users (409 otherwise) | ✅ wired 2026-09-18 — "Resend invite" button, shown for pending users and for active users with no `lastLoginAt` (since 2026-10-13; before, only the latter, so a pending user couldn't be re-invited) |
 | `GET/POST /roles`, `GET/PATCH/DELETE /roles/:id` | ✅ — since PR #49 `schulltech_admin` is never listed or returned, and assigning it through `POST /users` or `/users/:id/roles` is a 404 | ✅ — no frontend change: the role pickers list what the API returns. A user who already holds the role still shows it in their roles, and editing them keeps it |
 | `PUT /roles/:id/permissions` | ✅ | ✅ |
@@ -1161,14 +1360,30 @@ consumed at `src/app/(app)/staff/cabinets/page.tsx:53`.
 | Frontend call | Backend route | Status |
 |---|---|---|
 | `GET/POST/PATCH/DELETE /cabinets(/:id)` | ✅ | ✅ |
-| `GET/POST /cabinets/:cabinetId/folders` | ✅ | ✅ |
-| `GET/PATCH/DELETE /folders/:id` | ✅ | ✅ |
-| `POST/PATCH/DELETE /cabinets/:id/metadata-fields` | ✅ | ✅ — Cabinet Designer's metadata panel (`/admin/cabinets`) and, since 2026-10-06, the cabinet's **Metadata schema** tab on `/staff/cabinets` |
+| `GET/POST /cabinets/:cabinetId/folders` | ✅ — since PR #65 (live 2026-11-04) each folder carries `confidentiality` and `inheritsPermissions`, and the list leaves out folders the caller can't reach (grants or clearance). With `limit`/`cursor`/`parentId` it pages as `{ folders, nextCursor }` | ✅ — **since 2026-11-16** the frontend always pages (`limit=100`, following `nextCursor` to the end; `foldersService.listAllByCabinet`), so a cabinet's folders are no longer cut off at 500 (verified live). Paged rows carry no `_count`, so folder rows show no document count (BE-30). The Cabinet Browser asks one level at a time (`parentId=root` or a folder id, `limit=50`) and walks `GET /folders/:id` up for the path. Tier and "Custom access" markers in the `/staff/cabinets` tree and cards and the `/upload` pickers (2026-11-04) |
+| `GET/PATCH/DELETE /folders/:id` | ✅ — since PR #65 also checks the folder's own level; a folder hidden from the caller is a 403 | ✅ |
+| `GET/POST /folders/:id/access`, `DELETE /folders/:id/access/:grantId` | ✅ — PR #65 (live 2026-11-04). `folder:edit` + cabinet `edit` + folder `edit`. Grants only matter on a folder with `inheritsPermissions: false`, where they cap each person at the lower of their cabinet level and their best grant. Non-admins can't grant to themselves, a role they hold or above their level (403 each) | ✅ — **wired 2026-11-04**, `/staff/cabinets/[cabinetId]/folders/[folderId]/access`. Verified live as `client_admin`, `supervisor_finance` and `staff_finance` |
+| `PATCH /folders/:id/confidentiality`, `PATCH /folders/:id/inheritance` | ✅ — PR #65 (live 2026-11-04). **client_admin only** (403 "Only a client administrator can change folder security settings"). The strictest tier on the path applies; a client admin bypasses grants but **not** clearance | ✅ — **wired 2026-11-04**, same page; disabled with a reason for everyone else. Top Secret is offered only to a caller holding `document:view_top_secret` (§8.3) |
+| `POST/PATCH/DELETE /cabinets/:id/metadata-fields` | ✅ | ✅ — Cabinet Designer's metadata panel (`/admin/cabinets`) and, since 2026-10-06, the cabinet's **Document fields** tab on `/staff/cabinets` |
 | `GET/POST /cabinets/:id/access`, `DELETE /:id/access/:grantId` | ✅ — since `dd10017` (2026-10-09) `POST` refuses (403) a grant to yourself, to a role you hold, or above your own level on the cabinet; admins (`CABINET_ACCESS_BYPASS_ROLES`) are exempt. The grants' `user` is now `{ id, name, email }` only — it used to be the whole row, password hash included (spec item S1) | ✅ — Cabinet Designer's **Access** card and the cabinet's **Access** tab on `/staff/cabinets`. The UI already left out the choices the API now refuses |
 
 *These two rows said "backend only — no UI", with a paragraph calling the access gap out
 twice. Both screens have existed since at least 2026-09-21 (see the 2026-09-21 correction in
 §1 and the DRIFT register). Rows corrected 2026-10-09.*
+
+### Document views *(backend PR #67, live 2026-11-09; no UI)*
+
+| Frontend call | Backend route | Status |
+|---|---|---|
+| — | `POST /document-views` `{ documentId }` → a session id; `POST /document-views/:sessionId/heartbeat`. `document:view`. The viewer beats about every 30 s; a gap longer than 90 s (`VIEW_SESSION_MAX_GAP_SECONDS`) credits only 90 s | ✅ **2026-11-10 (ticket 06):** `useDocumentViewSession` on `/doc/[id]` and the workflow page (follows the selected document tab, only once it loaded). Starts 1 s after opening, beats every 30 s while the tab is visible, sends a `keepalive` beat when hidden or left; back after more than 10 s hidden starts a new session, so the hidden time isn't credited. Errors are silent. Verified live as `supervisor_finance`: 125 s visible, 100 s hidden, 35 s visible → report 158 s over 2 sessions, one start under strict mode |
+| `documentViewsService.report` | `GET /document-views/report?documentId&from&to` → per viewer `{ userId, sessions, totalSeconds, lastViewedAt }`. `audit:view` (`client_admin`, `internal_auditor`, `schulltech_admin`); `documentId` required (422 without it, checked live); `from` ≤ `to` | ✅ **2026-11-10 (ticket 07):** the Viewing time card on `/doc/[id]` (`useDocumentViewReport`), shown with `audit:view`. `to` is exclusive and both bounds filter on a session's `startedAt`, so the card sends the end day's next local midnight. Verified live as `auditor` |
+
+### Access rules *(backend PR #67, live 2026-11-09; grants re-seeded and UI wired 2026-11-11)*
+
+| Frontend call | Backend route | Status |
+|---|---|---|
+| — | `GET /access-rules`, `POST /access-rules` `{ ruleType: 'ip'\|'country', effect: 'allow'\|'deny', value, description? }`, `DELETE /access-rules/:id`. `access_rule:view\|create\|delete`, seeded for `client_admin` and `schulltech_admin`; audited `access_rule.created` / `.deleted`. `value` is an IP or CIDR range, or a two-letter country code | ✅ **Wired 2026-11-11 (ticket 13, verified live in Edge):** `/admin/access-rules` lists and removes, `/admin/access-rules/new` adds. A TEST-NET-2 block rule was added (201) and removed (200), audited both ways. A country rule is **422 `GEO_NOT_CONFIGURED` on live**: no `GEO_COUNTRY_HEADER` there, so the form disables countries with the reason. The server refuses a rule that would block the caller's own IP (`WOULD_LOCK_OUT_CALLER`), shown in words, but checks neither removals nor the web app server: sign-in goes through the BFF (`/api/auth/*`), and with `trust proxy` 1 the API sees the BFF host's address for it, so an IP allow list without that host blocks every sign-in. The page warns about both |
+| *(every call)* | `enforceAccessRules` runs on all of `/api/v1`, login and file links included: a matching deny blocks; any allow rule of a type means the caller must match one. Blocked → **403 `ACCESS_RESTRICTED`** "Access from your network or location is not permitted". Country rules need `GEO_COUNTRY_HEADER` (§9) | ✅ Since 2026-11-11 (ticket 13) `apiClient` shows one toast per 30 s for it ("Your organisation's access rules block this network or location"); not seen live, since no live rule blocks a fixture account. The BFF sign-in shows the backend's message |
 
 ### Circulars *(wired 2026-10-05)*
 
@@ -1200,11 +1415,45 @@ supervisors and management lack, so their audience editor offers department grou
 named people but not role groups. Circular notifications carry `actionUrl: /circulars/:id`
 (published, reminder) or `/circulars` (withdrawn) — both are real routes here.
 
+### Internal control *(backend on `dev` 2026-10-29; UI built the same day; live since 2026-11-12)*
+
+`edms-backend` `51e9d85` adds `control_exceptions` (migration
+`20261029090000_add_control_exceptions`). An exception is open → reported → acknowledged →
+resolved. The `internal_auditor` raises, edits (while open) and reports it; reporting notifies
+every active `management` user (`control_exception.reported`); `management` acknowledges and
+resolves it, with a required note. `client_admin` can read. Each action is audited as
+`control_exception.*`. ~~**Not usable on live yet:** on 2026-10-29 the live `auditor` login
+held no `control_exception:*` permission.~~ Live was re-seeded 2026-11-11 and the whole
+lifecycle was walked through on live 2026-11-12 (`POST …/report` takes ~4 s there).
+
+**Frontend (2026-10-29):** `controlExceptions.service.ts` / `useControlExceptions.ts` and five
+shared pages under `/control-exceptions` (doc 05, Shared pages); the auditor's and
+management's Findings menu items open them, and client admin's Governance section since
+2026-11-12. ✅ everywhere below: first built against a local mock, then verified on live
+2026-11-12 as auditor, management, client admin and staff.
+
+| Frontend call | Backend route | Status |
+|---|---|---|
+| `getAll` | `GET /control-exceptions` (`view`; `status`, `category`, `severity`, `departmentId`, `from`/`to`, `page`/`limit` ≤ 100) | ✅ the register. `to` is compared with `lte` on a timestamp, so the page sends the end of the chosen day |
+| `getReport` | `GET /control-exceptions/report` (`view`; same filters): counts by status, category, severity, department | ✅ `/control-exceptions/report` |
+| `getById` | `GET /control-exceptions/:id` (`view`) | ✅ detail page; also the notification's `actionUrl` |
+| `create` | `POST /control-exceptions` (`create`): `title`, `description`, `category`, `severity?`, optional `departmentId`/`documentId`/`workflowInstanceId` | ✅ `/control-exceptions/new`. The form links a department and a document, not a workflow |
+| `update` | `PATCH /control-exceptions/:id` (`edit`, while `open`) | ✅ `/[id]/edit`; sends `null` to unlink |
+| `report` | `POST /control-exceptions/:id/report` (`report`) | ✅ "Report findings", after a confirm ("Report findings?" → Submit) |
+| `acknowledge`, `resolve` | `POST /control-exceptions/:id/acknowledge`, `POST /control-exceptions/:id/resolve` `{resolutionNote}` (`respond`) | ✅ detail page; Resolve opens an inline note |
+
+Gap: the responses embed `raiser` but give only ids for the reporter, acknowledger and
+resolver, so the history can't name them (management can't read `GET /users`).
+
+Categories: `missing_competitive_quotes`, `missing_approval`, `missing_documentation`,
+`policy_breach`, `sla_breach`, `other`. Severities: `low`, `medium` (default), `high`,
+`critical`. This is not the `Finding` model doc 02 H2 asks for: there's no owner or due date.
+
 ### Modules with no backend at all
 
 | Frontend service | Endpoints called | Backend | Status |
 |---|---|---|---|
-| `policies.service.ts` | none — returns `SEED.policies` | **module directory is empty** | 🔴 — since 2026-10-08 only its `watermark` flag is read. Download now follows the `document:download` permission and clearance, so `/admin/policies`' Download and Print toggles change nothing |
+| `policies.service.ts` | none — returns `SEED.policies` | **module directory is empty** | 🔴 — nothing reads it since 2026-11-03 (every document is watermarked). Download now follows the `document:download` permission and clearance, so `/admin/policies`' Download and Print toggles change nothing |
 | `branding.service.ts` | none — returns `SEED.branding` | no module, no schema | 🔴 |
 
 **DRIFT-10 (notifications) — ✅ RESOLVED (verified 2026-09-21).**
@@ -1249,7 +1498,7 @@ badge and the staff notification panel were permanently broken.
 > notification addressed to anyone, rendered with full system credibility. The
 > "Request access" button on `/doc/[id]` therefore **no longer notifies the document
 > owner** — it records the audit action only, pending a server-side endpoint
-> (see `BACKEND_REQUESTS.md` → BE-1).
+> (BE-1 — since built as `POST /documents/:id/access-requests`, live 2026-09-18).
 
 **DRIFT-11 (audit) — ✅ RESOLVED (verified 2026-09-18).**
 
@@ -1274,6 +1523,12 @@ on both sides."
   `verifyChain` against the real endpoints (`useAuditEntries`, `useAuditEntry`,
   `useExportAuditCsv`, `useVerifyAuditChain` in `useAudit.ts`), and `/admin/audit` (Tenant
   Audit) now reads and paginates the real trail, with a "Verify integrity" action.
+
+*Update 2026-10-20:* `GET /audit` and `GET /audit/:id` return `actor {id,name,email}` next to
+`actorId` (edms-backend PR #53; null for system entries and deleted users). The Actor
+column on `/admin/audit`, `/auditor/trail` and the compliance activity panel reads it.
+Before, they looked actors up in `GET /users`, a 403 for `internal_auditor`, so the
+auditor's own trail showed UUIDs. Verified live as `auditor` and `client_admin`.
 
 *Update 2026-09-18 (later the same day):* `auditor/trail` and `management/compliance`'s
 "sensitive activity" panel are both migrated now. Pulled a 78-entry live sample first to
@@ -1307,19 +1562,30 @@ multi-tenant API anywhere in this backend at all — every other `/platform/*` p
 (tenants, provisioning, billing, flags) is equally fixture-only. Migrating audit alone
 wouldn't be meaningful without the rest of the platform module having something real to
 query first; that's a separate, materially bigger backend ask than "point this hook at
-an endpoint." `useCreateAuditLog()` is still a no-op mock for the reason already given
-above: there is no write endpoint to point it at, by design.
+an endpoint." `useCreateAuditLog()`, a no-op mock with no write endpoint to point it at (by
+design), was deleted 2026-11-16 with its 9 call sites; the backend audits each of those actions.
 
 ### 🟡 Backend capabilities with no UI
 
 > ⚠️ **Correction (2026-09-18).** Every item previously listed here (version restore,
 > archive, cabinet access grants, cabinet metadata fields, delegations, workflow history)
 > is wired now — verified by reading the actual consuming pages, not re-derived from
-> scratch. This list is deliberately empty rather than deleted, so it's obvious the
-> category was checked and came up clean, not skipped.
+> scratch. Control exceptions sat here for one day (backend 2026-10-29) and got their UI
+> the same day.
 
-Nothing currently known to be backend-complete with zero UI. If a future scan finds one,
-it goes here.
+**Since PR #67 (live 2026-11-09)** — tickets in `.scratch/backend-dev-2026-11-09/`:
+
+| Capability | Routes / fields | Ticket |
+|---|---|---|
+| ~~Workstreams on documents~~ ✅ wired 2026-11-10 | `workstream` on create, `PATCH`, list and search | 04 |
+| ~~Change history and version notes~~ ✅ wired 2026-11-10 | `GET /documents/:id/history`, `changeNote` | 05 |
+| ~~Viewing time — recording and report~~ ✅ wired 2026-11-10 | `POST /document-views`, heartbeat, `GET /document-views/report` | 06, 07 |
+| ~~Mass indexing~~ ✅ wired 2026-11-10 | `PUT /documents/metadata/batch` | 08 |
+| ~~TOTP MFA~~ ✅ wired 2026-11-10 | `/auth/mfa/*`, login challenge, `mfaEnabled` | 09, 10 |
+| ~~Revoke a document grant~~ ✅ wired 2026-11-11 | `DELETE /documents/:id/access-grants/:userId` | 11 |
+| ~~Server-built download links~~ ✅ wired 2026-11-11 | `downloadUrl` / `originalUrl` on versions | 12 |
+| ~~IP and country rules~~ ✅ wired 2026-11-11 | `/access-rules` | 13 |
+| Active Directory SSO | `/auth/sso/*` | 14 |
 
 ---
 
@@ -1421,7 +1687,11 @@ That is now recoverable, but still a trap.
 
 The frontend copies the backend's check as `isConfidentialityActionAllowed` in
 `src/constants/documentLevels.ts`, fed by `useConfidentialityClearance` (permissions from
-`/auth/me`, department from `GET /users/:id`). The upload form never offers `top_secret`
+`/auth/me`, department from `GET /users/:id`). Since backend `f3ebfb4` (2026-11-04) the
+`document:download` / `download_original` / `export` / `print` permission must also be held at
+a scope that covers the document (`department` = its cabinet's department, `own` = its
+uploader), not merely held; the frontend copy follows suit since 2026-11-09 (not verified
+live). The upload form never offers `top_secret`
 (`CONF_LEVELS` omits it). The document page's "Change classification" dialog disables any
 tier the caller couldn't open the document at, and lists Top Secret only for a caller
 cleared for it. The API still accepts any tier on `PATCH /documents/:id`, so the backend
@@ -1449,6 +1719,12 @@ The four path-only mappings are `redirects()` in `next.config.ts`, which run **b
 (307s to the right targets, query string kept). `/tasks/[id]` is a thin lookup page.
 Previously every one of these 404'd.
 
+**2026-11-11 (ticket 16, clicked through live):** in-app links keep only their path, so they work on
+any host, not just `APP_URL`'s (they went nowhere on localhost or a white-label domain before). And
+`GET /notifications` now asks for `channel=in_app`: `notifyUser` writes an `in_app` and an `email` row
+per event, the list returned both, and the email row is never read, so every notification showed
+twice and half stayed unread. `unread-count` and `read-all` were already in-app only.
+
 **Still open:** `/admin/access-requests` is gated on `document_access_request:view` since
 2026-10-12 (it was `user:edit`, which no access-request route checks). But the
 access-requested notification goes to the document's **creator**, who usually lacks that
@@ -1462,6 +1738,43 @@ converting `bigint` → `Number`, so the wire format is a JS number — fine bel
 undocumented in Swagger. All timestamps are ISO strings from `@db.Timestamptz`; the
 frontend `SEED` uses epoch milliseconds (`d()` helper in `initialData.ts`). Any component
 reading both must handle both.
+
+**Date filters (PR #67).** `from` / `to` on `GET /documents` and `/documents/search` go
+through `z.coerce.date()`: a bare `2026-10-22` is **UTC** midnight, and `to` is exclusive.
+A one-day range for a user east of UTC (Lagos is UTC+1) must send local midnights as ISO
+instants, or it misses the first hour of the day and picks up the first hour of the next.
+`/search` does (`dayStartIso`): 22 Oct in Lagos is `2026-10-21T23:00:00.000Z` →
+`2026-10-22T23:00:00.000Z`.
+
+### 8.6 PR #67 contract changes (backend `42ed468`, live 2026-11-09)
+
+Same URLs, new behaviour. Each is harmless to the current frontend unless noted.
+
+| Change | Where | Frontend impact |
+|---|---|---|
+| Login can answer with `{ mfaRequired: true, mfaToken }` and no tokens | `POST /auth/login` | ✅ Handled since 2026-11-10 (ticket 10): `/` shows the second step |
+| `mfaEnabled` on the user | `GET /auth/me` | Read by `/account/security` from 2026-11-10 (ticket 09) until 2026-11-11, which now reads `GET /auth/mfa/settings` (ticket 17). On `GET /users` since PR #71 (§8.7) |
+| `workstream` on every document (nullable enum) and as a filter | documents create, `PATCH`, list, search | ✅ Set on `/upload`, changed on `/doc/[id]`, filtered on `/search` since 2026-11-10 |
+| `from` / `to` created-date filter | `GET /documents`, `/documents/search` | ✅ Sent by `/search` since 2026-11-09, as local midnights (§8.5) |
+| `changeNote` (≤ 500) on file payloads, returned on versions | `POST /documents`, `POST /documents/:id/versions`, `GET …/versions` | ✅ Sent with new versions and shown in the versions list and History since 2026-11-10 (not sent on a first upload) |
+| `downloadUrl` / `originalUrl` on versions, null when not allowed | `GET /documents/:id/versions`, and `currentVersion` on `GET /documents/:id` and the list. `GET /documents/:id/export` always carries `downloadUrl` (`document:export` stands in for `download`) | ✅ Used for every download and export since 2026-11-11 (ticket 12) |
+| Version read audited `document.version_viewed`, not `document.downloaded`; the file fetch with `?action=download\|original` records the download | `GET /documents/:id/versions/:versionId`, `GET /files/:token` | ✅ Filtered and labelled on `/admin/audit` and `/auditor/trail` since 2026-11-11 (ticket 15, verified live) |
+| File links work without the Bearer token again | `GET /files/:token` | None (the token is still sent) |
+| JPEG, PNG and TIFF are watermarked on `preview` / `download`, not only PDF | `GET /files/:token` | ✅ Images preview and download watermarked since 2026-11-11 (ticket 12) |
+| Any call can be refused with 403 `ACCESS_RESTRICTED` | everything under `/api/v1` | ✅ A toast says the network or location is blocked (2026-11-11, ticket 13) |
+| `document.edited` and `document.metadata_updated` audit entries carry a field-level before/after | audit trail | ✅ Shown in the `/doc/[id]` History card since 2026-11-10 (ticket 05); the audit viewers show only the first two metadata fields, so a before/after reads `[object Object]` (full JSON on hover; not in any ticket) |
+
+### 8.7 PR #71 / #72 contract changes (backend `142be0b`, `9497fae`; live 2026-11-12 / 13)
+
+Admin-managed MFA. Checked live 2026-11-13.
+
+| Change | Where | Frontend impact |
+|---|---|---|
+| Login's third shape, `{ mfaSetupRequired: true, mfaSetupToken }`, no tokens | `POST /auth/login` | ✅ `/` shows the set-up step since 2026-11-13; before, it crashed |
+| `mfaRequired` on the user and on the settings | `GET /auth/me`, `GET /auth/mfa/settings` | ✅ `/account/security` shows "Required by your administrator" since 2026-11-13 |
+| `mfaRequired`, `mfaEnabled`, `mfaMethod`, `phoneNumber` on every user | `GET /users`, `GET /users/:id` | ✅ `/admin/users` Two-step column since 2026-11-13; `phoneNumber` fills the Mobile number field since 2026-11-16 (🟨 not verified) |
+| Self-service set-up, turn-off and method switch are gone (404) | `/auth/mfa/setup`, `/enable`, `/disable`, `/email/*`, `/method-change/*` | ✅ Nothing calls them since 2026-11-13 |
+| Tokens carry `mfaState`; a changed `mfaEnabledAt` ends every session, and `mfaRequired && !mfaEnabled` makes every call 403 | every authenticated call, `POST /auth/refresh` | ✅ Since 2026-11-13 (`backend-dev-2026-11-12/04`, verified live): "Two-step sign-in required" or "Signed out", as a modal in the app or a banner on `/` after a navigation (§3). Before, a generic "session expired", or pages failing with 403 |
 
 ---
 
@@ -1563,12 +1876,27 @@ its values have changed. A `custom` copy is the `/admin/branding` page's publish
 |---|---|---|
 | `SLA_WARNING_HOURS` | `4` | `sla-breach.worker` — warn this long before a task's `dueAt` |
 | `SLA_RECONCILE_INTERVAL_MS` | `300000` | `sla-breach.worker` schedule |
+| `DELEGATION_RECONCILE_INTERVAL_MS` | `300000` (min `60000`) | `delegation-reconcile.worker` schedule — moves open tasks to the delegate of a delegation in effect (added `436ea83`, 2026-10-29) |
 | `CHECKOUT_REMINDER_HOURS` | `24` | `checkout-overdue.worker` — `checkout.reminder` to the holder this long before `expectedReturnAt` (added `b4a3f81`, 2026-09-29) |
 | `CHECKOUT_OVERDUE_RECONCILE_INTERVAL_MS` | `300000` | `checkout-overdue.worker` schedule; once past due it sends `checkout.overdue` to the holder and to `supervisor`s in the holder's department |
-| `APP_URL` | `https://edms-kappa.vercel.app` (was `http://localhost:3000` until PR #49) | Base for every notification/email `actionUrl` — must be this app's origin, or `notificationHref` drops the link as cross-origin (see §8.4). Links from the deployed backend now open the Vercel app, so a notification clicked while testing on `localhost:3000` leaves the local app |
+| `APP_URL` | `https://edms-kappa.vercel.app` (was `http://localhost:3000` until PR #49) | Base for every notification/email `actionUrl`. In-app links work on any host since 2026-11-11 (`notificationHref` keeps only the path; before, it dropped links whose origin wasn't this app's, so they went nowhere on localhost or another domain). **Email** links still open `APP_URL`, so a white-label deployment needs its own `APP_URL` |
 | `GEMINI_API_KEY` | unset | `summary.workers` — AI document summaries. Without it every summary is `skipped`. Set on the live backend (summaries complete, checked 2026-10-13) |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | `ai-summarizer` |
 | `SUMMARY_MAX_INPUT_CHARS` | `120000` | Cap on OCR text sent for a summary |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-2` | `ai-embedder` — semantic search (PR #77). Uses `GEMINI_API_KEY`; without it versions are marked skipped and search stays keyword. Changing it means re-embedding everything |
+| `EMBEDDING_MAX_INPUT_CHARS` | `400000` | Cap on OCR text embedded per version |
+| `SEMANTIC_SEARCH_MIN_SCORE` | `0.6` | Minimum cosine similarity (0–1) for a chunk to match |
+
+**Added by PR #67 (`42ed468`, 2026-11-09).** Backend-only: the frontend reads none of them.
+
+| Variable | Default | Used by |
+|---|---|---|
+| `GEO_COUNTRY_HEADER` | unset | Access rules: the request header carrying the caller's country code, set by the CDN (`CF-IPCountry`, `CloudFront-Viewer-Country`). Country rules are refused without it (422 `GEO_NOT_CONFIGURED`) — **not set on live** (2026-11-11). Set it only when every request passes through that proxy, or callers can send the header themselves |
+| `WATERMARK_ENABLED` | `true` | `GET /files/:token` — stamps the viewer's name, time and IP on every page of a `preview` / `download`. ⚠️ On live the IP is Render's internal address, not the viewer's (seen 2026-11-25: `10.28.82.168` and `10.24.228.141` in one session whose public address was neither): `trust proxy` is 1 and `req.ip` is used. Audit entries show `10.x` addresses too |
+| `WATERMARK_MAX_FILE_MB` | `50` | Larger files are refused rather than served unmarked |
+| `MFA_ENCRYPTION_KEY` | derived from `JWT_SECRET` | Encrypts stored TOTP secrets. Changing it makes existing enrolments unreadable |
+| `MFA_ISSUER` | `SchullTech EDMS` | The name shown next to the account in the authenticator app |
+| `SSO_ISSUER`, `SSO_CLIENT_ID`, `SSO_CLIENT_SECRET`, `SSO_REDIRECT_URI`, `SSO_FRONTEND_URL` | unset | Active Directory sign-in, on only when all five are set. `SSO_REDIRECT_URI` is the API's `/api/v1/auth/sso/callback`; `SSO_FRONTEND_URL` is the web-app page that finishes sign-in (it gets `?code=` or `?error=`), which doesn't exist yet (ticket 14). Live: not configured (`enabled: false`) |
 
 ### Port alignment
 
@@ -1629,10 +1957,11 @@ suspiciously few documents.
 
 | ID | Severity | Title | Owner | Blast radius |
 |---|---|---|---|---|
-| **DRIFT-14** | 🔴 **Critical** | Workflow definitions are readable only by `client_admin`/`schulltech_admin`, so `staff` and `supervisor` cannot list the workflows they hold `workflow_instance:route` for | Backend | **Document routing is unreachable again.** The picker reports "no published workflows", which is neither true nor the reason. Re-diagnosed 2026-09-21: the hardcoded role list is gone (replaced by real `requirePermission`), but the RBAC seed data that replaced it never re-granted `workflow:view` to non-admin roles |
+| **DRIFT-14** | 🟠 **Med — latent** *(was 🔴 Critical; re-tested live 2026-10-16)* | Workflow definitions are readable only by `client_admin`/`schulltech_admin`, so `staff` and `supervisor` cannot list the workflows they hold `workflow_instance:route` for | Backend | *2026-10-16:* **not affecting the live tenant**, whose four roles still hold `workflow:view:global` (most likely left over from the pre-2026-09-16 seed) and get 200 from `GET /workflows`. On a freshly seeded database, **document routing is unreachable.** The picker reports "no published workflows", which is neither true nor the reason. Re-diagnosed 2026-09-21: the hardcoded role list is gone (replaced by real `requirePermission`), but the RBAC seed data that replaced it never re-granted `workflow:view` to non-admin roles |
 | ~~DRIFT-20~~ | ✅ **Resolved (frontend, 2026-10-12)**, verified live | `POST /documents/:id/access-requests` requires `permission: 'view' \| 'route'` since `edms-backend` `3014b89`; `documentsService.requestAccess` sent only `{ reason }` | Frontend | Was: **Request access refused for everyone (422)**, on `/doc/[id]` and the workflow page. Fix: send `view` from the document page; on the workflow page, ask for whichever of `view`/`route` the document's `access` lacks. Show the permission in `/admin/access-requests` |
 | ~~DRIFT-21~~ | ✅ **Resolved (frontend, 2026-10-12)**, verified live | `GET /tasks/:id` and `GET /workflow-instances/:id` now return documents the caller can't see, redacted ("Restricted document", `confidentiality: null`, no version) with an `access` object | Frontend | **The workflow page throws** for anyone whose task holds such a document: the access overlay renders `ConfBadge` with `null`, and `titleCase(null)` calls `.replace` on null. Fix: drive the overlay from `access`/`isLocked`, guard null fields, and keep locked documents out of the action pickers unless `canRoute`. Workflow history also blanks comments, notes and signatures in workflows holding such a document (by design) |
 | **DRIFT-22** | 🟠 Med (found 2026-10-12; **intended**, per the backend developer the same day) | At `own` scope, workflow visibility (`buildInstanceAccessFilter`, `canActorAccessInstance`) follows task assignment only; `3014b89` dropped the "created one of its documents" clause | Backend (decision) | A `staff` user who routes a document to a supervisor stage can't see or open that workflow; `/doc/[id]`'s Workflows card goes empty and offers "Route to workflow" again. Confirmed intended; the frontend follow-up is explaining the empty state (doc 05 backlog 14b) |
+| ~~DRIFT-25~~ | ✅ **Resolved (backend, PR #72, live 2026-11-13)**, verified live 2026-11-16 (found 2026-11-11; frontend mitigated 2026-11-12) | Route clearance ignored view access: `isConfidentialityActionAllowed` (`access-control.constants.ts`) skips the tier check for `public`/`internal` and `route` has no `ACTION_PERMISSION` entry, so `POST /tasks/:id/action` accepted an action on a document the actor can't open. `GET /tasks/:id` reported `canRoute: true` there; `GET /workflow-instances/:id` hard-coded `false` | Backend (BE-27) | Was: a user with no access rejected and closed a workflow (2026-11-11). The workflow page requires `canView && canRoute` (product decision 2026-11-12: acting needs opening). PR #72 (`9497fae`) made the API agree. **Verified live 2026-11-16** as `staff_finance` on task `1869b63d…` (assigned to them; document 403s to them; stage allows `delegate`): `delegate` to a non-existent user returned 403 `TASK_DOCUMENT_VIEW_FORBIDDEN`, not `DELEGATE_NOT_FOUND`, so the guard ran first and nothing was written. `GET /tasks/:id` now reports `canView: false, canRoute: false`, as `GET /workflow-instances/:id` does. The grant path (approve `view`, then act) was not re-run |
 | ~~DRIFT-23~~ | ✅ **Resolved (frontend, 2026-10-14)**, verified live incl. the counterfactual | `sessionExpired` was cleared only by `performLogout`, but a session can also end via `proxy.ts`'s redirect to `/` (a dead token on a navigation) — not a logout | Frontend | Was: the "your session ended" modal covered the app immediately after a *successful* re-login, because the flag set during the dead session outlived it (`useUIStore` isn't persisted, so it persisted for the tab's lifetime). Fix: clear it on login success and on a live `GET /auth/me` — see §3 |
 | ~~DRIFT-24~~ | ✅ **Resolved (frontend, 2026-10-14)**, verified live | The login page trusted the store's persisted `currentUser` as proof of a session, and `proxy.ts` left dead cookies in place on its redirect | Frontend | Was: **with a dead session `/` rendered nothing at all and stayed that way across reloads** — the persisted user made the page return `null` while its portal push was bounced back by the proxy, so signing in was impossible without clearing site data. Fix: the proxy deletes the dead cookies, and the login page drops a persisted user with no `accessToken` behind it — see §3 |
 | ~~DRIFT-18~~ | ✅ **Resolved (frontend, 2026-10-02)** | `request_changes` required a `documents` array the frontend didn't send (`5144fc7`, multi-document workflows) | Frontend | Was: "Send back" failed validation for every user. Fixed as part of the doc/workflow page split — the new `/workflow-instances/[id]` asks which of the task's documents need changes. Not yet verified e2e |
@@ -1645,7 +1974,7 @@ suspiciously few documents.
 | ~~DRIFT-02~~ | ✅ **Resolved (frontend, 2026-09-21)** | `src/proxy.ts` (Next.js 16's `middleware.ts` replacement) resolves real roles/permissions from `GET /auth/me` server-side on every protected navigation, fails closed only on a confirmed 401/403, fails open on an unreachable backend — backed by `SessionExpiredModal` and `ServiceUnavailableOverlay` so fail-open doesn't mean "silently broken." Live-verified against a real dev server, including a genuinely unreachable backend. | Frontend | Was: any role forgeable via localStorage; fully exposed all `SEED`-backed portals |
 | ~~DRIFT-09~~ | ✅ **Resolved** | ~~`POST /workflow-instances/start` 404s~~ — two-call sequence shipped 2026-09 | Frontend | Was: document routing did not work from the UI at all |
 | ~~DRIFT-10~~ | ✅ **Resolved (verified 2026-09-21)** | Notifications module and UI both exist, and `notifyUser`/`notifyAssignment`/`notifyRole` are now called from task assignment, reassignment, delegation, task outcomes, access-request grant/deny, and SLA warning/breach | Backend | Was: task assignment, SLA warnings and returned work were all silent |
-| DRIFT-10b | 🟠 Med | No JSON 404 handler — Express returns HTML | Backend | Any missing route surfaces as an axios parse error, not a clean 404 |
+| DRIFT-10b | 🟠 Med | No JSON 404 handler — Express returns HTML *(re-confirmed live 2026-10-16: an unknown route returns a `text/html` 404)* | Backend | Any missing route surfaces as an axios parse error, not a clean 404 |
 | DRIFT-03 | ✅ **Resolved 2026-09-15** | `resource:action` vs `resource:action:scope` | — | `src/lib/permissions.ts` compares first two segments + parses scope; backend now sends scoped `permissions` on login + `/auth/me` |
 | DRIFT-01 | 🟨 **Frontend fixed 2026-09-10** | `POST /auth/logout` missing | Backend | Sidebar sign-out now calls it with the bearer token; backend route + denylist still outstanding — confirmed still absent from `auth.router.ts` 2026-09-21 |
 | DRIFT-08 | ✅ **Resolved (frontend 2026-09-10, reaffirmed 2026-09-18)** | `/documents/:id/comments` + `/signatures` 404 | Frontend | Neither is a document operation. Comments = `comment` on `POST /tasks/:id/action`; signature = `signature` image on its `approve` action. `/doc/[id]` and the supervisor approvals queue rewired; a signature pad (`SignaturePad` + `useSignAndApprove`) captures/uploads the image. Dead `documents.service` methods + hooks removed. **2026-09-18 same-day update:** the dedicated `GET/POST /documents/:id/comments`/`/signatures` endpoints turned out to be real (not 404) and were briefly wired, then deliberately un-wired again — product wants one trail, not two. See BE-16/BE-17. |
@@ -1658,21 +1987,23 @@ suspiciously few documents.
 | ~~— Cabinet access-grant CRUD has no UI~~ | ✅ **Corrected (2026-09-21) — already built** | `admin/cabinets` has a full "Access" card: grant modal (role/user picker + permission select), grant table, revoke button with confirm. Wired to `useCabinetAccessGrants`/`useGrantCabinetAccess`/`useRevokeCabinetAccess`, which already existed too. This doc's claim was stale, not a real gap | — | — |
 | ~~— Enum casing mismatch~~ | ✅ **Resolved (frontend, 2026-09-22)** | `StatusBadge`/`ConfBadge`/`UrgBadge` now run a shared `titleCase()` (`@/utils/helpers`) on their display text — handles snake_case → words and lowercase → Title Case in one pass, idempotent on already-correct input, so every current and future caller is right regardless of which casing its data source used. Also fixed a real functional bug this uncovered: `search/page.tsx`'s facet filter/count used a naive `charAt(0).toUpperCase() + slice(1)`, which mishandled `'top_secret'` (→ `"Top_secret"`, matching nothing in the Title-Case facet list) — a `top_secret` document could never be found via that filter, and its count always showed 0 | Frontend | Was: badges showed raw lowercase/snake_case text on some pages; `top_secret` documents were invisible to the confidentiality facet specifically |
 | — | 🟡 Low | `roles` has three shapes across endpoints | Both | Defensive shims scattered through components |
-| DRIFT-19 | 🟠 Med | Multi-document workflows (`edms-backend` `919d0ef`): list responses carry no stage or deadline | Both | **Frontend done 2026-10-07, confirmed in testing 2026-10-08:** routing sends `documents[]` (one workflow per routed group); types rebuilt (`WorkflowDocumentExecution`); `@/utils/workflowDocuments` derives titles, deadlines and stages; the workflow page and Monitor drawer rebuild each document's position from workflow history; approve/reject/review can act on chosen documents. **Still missing (backend):** deadlines in `GET /tasks` and executions in `GET /workflow-instances`, so task due labels, the Overdue filter (now backed by open SLA breaches), the Monitor's stage/due columns show "—"; and no endpoint over `workflow_sla_outcomes`, so on-time % shows "—". Requested 2026-10-07 |
+| ~~DRIFT-19~~ | ✅ **Resolved (backend PR #50, live 2026-10-13)** — this row was stale until 2026-10-16 | Multi-document workflows (`edms-backend` `919d0ef`): list responses carry no stage or deadline | Both | **Frontend done 2026-10-07, confirmed in testing 2026-10-08:** routing sends `documents[]` (one workflow per routed group); types rebuilt (`WorkflowDocumentExecution`); `@/utils/workflowDocuments` derives titles, deadlines and stages; the workflow page and Monitor drawer rebuild each document's position from workflow history; approve/reject/review can act on chosen documents. ~~**Still missing (backend):** deadlines in `GET /tasks` and executions in `GET /workflow-instances`, so task due labels, the Overdue filter (now backed by open SLA breaches), the Monitor's stage/due columns show "—"; and no endpoint over `workflow_sla_outcomes`, so on-time % shows "—". Requested 2026-10-07~~ **Shipped in PR #50:** both lists carry each document's execution with `stageDueAt` (re-checked live 2026-10-16), read by `taskDueAt`/`instanceDueAt` in `@/utils/workflowDocuments`; `GET /sla/outcomes/summary` gives on-time %. Verified 2026-10-13 (TEST_PLAN Phase U: TP-U1, U3, U4) |
 | ~~— Duplicate `NEXT_PUBLIC_API_URL` in `.env`~~ | ✅ **Corrected (2026-09-22) — not real, doc was stale** | The user checked the live `.env` directly: one `NEXT_PUBLIC_API_URL` key, no duplicate, no dead `API_URL`/`LOCAL_API_URL`/`STAGING_URL` keys either. See §9. | — | — |
 
 ### Suggested order of attack
 
 *Re-ordered 2026-09-21. DRIFT-07, DRIFT-10 and DRIFT-16 are done; DRIFT-14 is
-re-diagnosed but still open and still item 1.*
+re-diagnosed but still open and still item 1.* *2026-10-16: item 1 no longer blocks the live
+tenant, which holds the grant; it is still needed so a freshly seeded database works.*
 
 **Do first — one seed-data change, and the core loop comes back (backend)**
 1. 🔴 **Add `workflow:view` back to `staff`, `supervisor`, `management` and
    `internal_auditor` in `prisma/seed-system.ts`** (DRIFT-14). Not a code change — the
    router-level `requirePermission('workflow', 'view')` is already correct; the RBAC
    seed just never re-granted it to non-admin roles when `workflow:route` was split into
-   `workflow_instance:route`/`task:*`/`delegation:*` on 2026-09-16. **This one seed
-   change currently blocks document routing entirely.** `MANAGE` (`create`/`edit`/
+   `workflow_instance:route`/`task:*`/`delegation:*` on 2026-09-16. ~~**This one seed
+   change currently blocks document routing entirely.**~~ *(2026-10-16: only on a freshly
+   seeded database; the live tenant holds the grant.)* `MANAGE` (`create`/`edit`/
    `publish`/`archive`) should stay `client_admin` + `schulltech_admin` only.
 2. ✅ ~~`npx prisma generate`~~ — done
 3. ✅ ~~Add authorization to the workflow routes~~ — **done**, twice over: the five

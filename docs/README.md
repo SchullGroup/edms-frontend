@@ -9,6 +9,9 @@
 contracts PR #50 published to `/auth/me`, `/tasks` and `GET /sla/outcomes/summary` and PR #51
 to `/auth/login`, `/documents`, `/documents/search`, `/workflow-instances` and
 `/departments` — those rows only, not the whole route inventory.
+**Re-checked 2026-10-16** — every open backlog item in doc 05, against `edms-backend`
+`origin/dev` (`a88f279`), this repo and the live API. Three corrections; see "Where the
+numbers come from".
 
 > **What changed on 2026-09-04.** Three scans happened in one day, because both
 > codebases moved. In order:
@@ -29,7 +32,8 @@ to `/auth/login`, `/documents`, `/documents/search`, `/workflow-instances` and
 >   readable only by `client_admin` and `schulltech_admin` — so `staff` and `supervisor`,
 >   who hold `workflow:route`, can no longer list the workflows they need to route into.
 >   **Document routing is broken again**, by a different cause. *(→ Still open 2026-10-15
->   as DRIFT-14; the cause is now the RBAC seed, not a constant.)*
+>   as DRIFT-14; the cause is now the RBAC seed, not a constant. → 2026-10-16: seed only —
+>   the live tenant's roles hold the grant.)*
 > - 🔄 **Two findings changed owner from backend to frontend.** OCR now uses the
 >   asynchronous Textract API against the correct bucket; the only remaining problem is
 >   that the frontend still uploads elsewhere. And eight server-side aggregation endpoints
@@ -74,7 +78,42 @@ setting up an environment.
 
 ## The short version
 
-**58 frontend pages · 134 backend routes · 6 roles · 0 tests.**
+**73 frontend pages · 189 backend routes · 6 roles · 0 tests.**
+*(Pages re-derived 2026-11-10: +1, `/search/mass-index` (ticket 08); then +1,
+`/account/security` (ticket 09). 69 until 2026-11-16, when the mock `/supervisor/exceptions` was removed: 68. 2026-11-20: +1,
+`/staff/workflows`, the Staff Dashboard tiles' drill-down: 69. 2026-11-23: +4, the user-group pages
+(`/admin/user-groups`, `/new`, `/[groupId]`, `/[groupId]/edit`): 73.)*
+*(Routes re-derived 2026-11-25 at `d184dd7` (PR #78): 184 → 189, the five `/settings/watermark` routes.)*
+*(Routes re-derived 2026-11-23 at `34a98d6` (PRs #76, #77): 180 → 184, `GET`/`PATCH /user-groups/:groupId` and `POST /users/import` + `GET /users/import/template`.)*
+*(Routes re-derived 2026-11-20 at `b9c2d6c` (PR #75): 176 → 180, the four `/user-groups` routes.)*
+*(Routes re-checked 2026-11-20 at `bf6bf46` (PR #74): still 176. PR #74 only reworked workflow
+routing internals and stopped a duplicate task-level history row per routed document.)*
+*(Routes re-derived 2026-11-16, backend @ `dev` `e033b58` (PR #73): 171 → 176. PR #69 (`4da2980`)
+made it 180, which these docs missed (see the 2026-11-16 correction below). PR #71 (`142be0b`) added
+`/auth/mfa/setup/start` and `/setup/confirm`: 182. PR #72 (`9497fae`) removed 10 (the five
+self-service `/auth/mfa` stubs and the five `/auth/mfa/method-change/*` routes) and added 4
+(`/auth/mfa/phone/resend/setup`, `/phone/resend`, `/phone/confirm`,
+`POST /users/:id/phone-verification/resend`). PR #73 changed no routes. Router files unchanged at
+17. Seed unchanged at 227 grants; PR #70 (`4c02c7a`) moved `staff` `cabinet:view` / `folder:view`
+from `global` to `department`.)*
+*(Routes re-derived 2026-11-09, backend @ `dev` `42ed468` (PR #67): 154 → 171 — `/access-rules`
+(3), `/document-views` (3), `/auth/mfa` (5), `/auth/sso` (4), `PUT /documents/metadata/batch` and
+`GET /documents/:id/history`. Router files 13 → 17. Seed: 79 → 82 permissions, 219 → 227
+grants; the new grants are not on live yet. Pages unchanged at 65.)*
+*(Pages re-derived 2026-11-04: +1, `/staff/cabinets/[cabinetId]/folders/[folderId]/access`.)*
+*(Routes re-derived 2026-11-04, backend @ `dev` `4368bc6`: 149 → 154 — PR #65 added the five
+folder access routes and removed `POST /documents/batch`; PR #64 added `GET /files/:token`.
+Router files 12 → 13.)*
+*(Pages re-derived 2026-10-29: +5, the `/control-exceptions` pages; the two Findings pages
+became redirects to them.)*
+*(Routes re-derived 2026-10-29, backend @ `dev` `82c4707`: 140 → 149 — the 8
+`/control-exceptions` routes (`51e9d85`, a 12th router file) and
+`GET /delegations/eligible-users` (`436ea83`). Seed: 78 permissions, 219 grants.)*
+*(Routes re-derived 2026-10-26, backend @ `dev` `4651d71`: 134 → 140 — `DELETE /workflows/:id`
+and `POST …/unarchive` (PR #55), `POST /documents/:id/summary` (PR #56) and the three
+`/workflows/:id/versions` routes (PR #59).)*
+*(Pages re-derived 2026-10-20: +1, the `/admin/workflows` list; the designer moved to
+`/admin/workflows/[id]`. Routes are recounted in the backend-dev close-out.)*
 *(Re-derived 2026-10-15 with the commands in `AGENTS.md`, backend @ `dev` `9998e05`:
 routes 130 → 134; pages unchanged; still no test files in either repo.)*
 *(Re-derived 2026-10-05 with the commands in `AGENTS.md`, backend @ `dev` `c353105`: pages
@@ -93,30 +132,33 @@ The DOCUMENT half is real
                                                     ✅ works end to end
 
 The GOVERNANCE half is now half real
-  ✅ audit trail · circulars · SLA settings
-  🟨 notifications (emitted, not clicked through)
-  🟥 findings · retention · branding · platform operations
-                                                    🟥 11 of 58 pages
+  ✅ audit trail · circulars · SLA settings · notifications (clicked through 2026-11-11)
+     · control exceptions (walked through on live 2026-11-12)
+  🟥 retention · branding · platform operations
+                                                    🟥 8 of 73 pages
 ```
-*(Re-drawn 2026-10-15 from doc 05's portfolio table — was "notifications · policies …
-🟥 13 of 58 pages".)*
+*(2026-11-23: 8 of 73, after the four user-group pages were added. 2026-11-20: 8 of 69, after `/staff/workflows` was added. 2026-11-16: 8 of 68, after `/supervisor/exceptions` was removed. Re-drawn 2026-10-29 from doc 05's portfolio table — was "🟥 findings · retention … 11 of
+59 pages"; 2026-10-15 it was "notifications · policies … 🟥 13 of 58 pages".)*
 
 ### The four defects that matter most
 
 *Re-checked 2026-10-15: #2, #3 and #4 are resolved; #1 is the one still open.*
+*Re-tested live 2026-10-16: #1 is open in the seed only — it doesn't affect the live tenant.*
 
 | # | Defect | Where | Effect |
 |---|---|---|---|
-| 1 | **Staff, supervisors, management and auditors cannot read workflow definitions** (DRIFT-14) | `GET /workflows` requires `workflow:view`, and `prisma/seed-system.ts` grants it only to `client_admin` and `schulltech_admin`. *(Was: "`WORKFLOW_DEFINITION_VIEW_ROLES` is set equal to `MANAGE_ROLES`" — that constant was removed 2026-09-16; the seed now causes the same symptom.)* | **Document routing is unreachable for the roles that do it.** `useRouteToWorkflow` gets a `403`, so its picker says "no published workflows" — neither true nor the reason |
+| 1 | 🟠 **On a freshly seeded tenant, staff, supervisors, management and auditors cannot read workflow definitions** (DRIFT-14) — *the live tenant's roles hold `workflow:view:global` and get 200 from `GET /workflows` (re-tested 2026-10-16)* | `GET /workflows` requires `workflow:view`, and `prisma/seed-system.ts` grants it only to `client_admin` and `schulltech_admin`. *(Was: "`WORKFLOW_DEFINITION_VIEW_ROLES` is set equal to `MANAGE_ROLES`" — that constant was removed 2026-09-16; the seed now causes the same symptom.)* | **Document routing is unreachable for the roles that do it.** `useRouteToWorkflow` gets a `403`, so its picker says "no published workflows" — neither true nor the reason |
 | ~~2~~ | ✅ **Resolved 2026-09-18.** ~~The real audit trail is invisible to the role whose job is to read it~~ | Backend is real and auto-writing (DRIFT-11 in doc 01); `/admin/audit`, `/auditor/trail` and `management/compliance` all read it now. `/platform/audit` stays mocked by design — no cross-tenant backend exists to read | The compliance story now has real data behind it, and the auditor role can see it |
 | ~~3~~ | ✅ **Resolved 2026-09-21 (DRIFT-10).** ~~Nothing ever creates a notification~~ | `notifyUser` / `notifyAssignment` / `notifyRole` are now called from tasks, SLA, documents, checkout-overdue and circulars | Task assignment, returned work, SLA warnings and breaches notify. Not yet clicked through end to end |
 | ~~4~~ | ✅ **Resolved 2026-09-21 (DRIFT-13).** ~~`effStatus()` is a no-op on real data~~ | `effStatus()` was deleted; task rows use `taskStatusLabel`/`isOverdue` | Overdue indicators read real data |
 
-**#1 is four seed rows and a re-seed, and it currently disables the product's core loop**
-for every non-admin role: grant `workflow:view` to `staff`, `supervisor`, `management` and
-`internal_auditor` in `prisma/seed-system.ts`. *(Was "a one-line fix … give read its own
-role list".)* Before fixing it, settle one open question: doc 04 records staff routing as
-confirmed in testing on 2026-10-08, which a seeded staff account shouldn't be able to do.
+**#1 is four seed rows and a re-seed.** Grant `workflow:view` to `staff`, `supervisor`,
+`management` and `internal_auditor` in `prisma/seed-system.ts`. *(Was "a one-line fix … give
+read its own role list".)* ~~It currently disables the product's core loop for every
+non-admin role.~~ *Re-tested 2026-10-16:* it doesn't on the live tenant, whose roles still
+hold the grant — which settles the open question about the 2026-10-08 staff routing test. A
+freshly seeded tenant would be blocked, so the seed fix must land before a new tenant is
+provisioned.
 ~~**#3 is much smaller than it was**~~ — done. ~~**#4 is roughly two hours**~~ — done.
 
 > ✅ **Resolved since 2026-08-29.** Two items have left this list.
@@ -168,6 +210,24 @@ above was found; and the three "7-line stub" pages are **re-exports**, one of wh
 **Corrected 2026-10-14 (later):** DRIFT-12 was still listed as open in doc 01 (section heading, register and order of attack), doc 03 (Phase 7 and its demo-accounts section) and doc 04 (Schulltech admin's day one), all saying every login autofill button fails. The code has been right since 2026-09-15: Set 2 moved to the `tjoel+…` accounts in `aa11682` and Set 1 was deleted in `ce4d968`. Doc 05 had already ticked it on 2026-10-08 without the other docs following. Re-verified live by signing in as all seven accounts.
 
 **Corrected 2026-10-14 (later):** doc 02's C2 story still had an open criterion saying the sidebar badge counts came from `SEED.documents`, with `approvalsCount` hardcoded to one user. Doc 05 recorded the fix on 2026-10-12 (`GET /tasks?scope=mine&status=pending&limit=1`), verified live then; doc 02 now matches. Found while adding the My Tasks `overdue`/`sort` criteria to the same story.
+
+**Corrected 2026-10-19:** doc 02's C2 story said `tasks.repository` "prioritises by document urgency then due date" and ticked "Paginated". On `origin/dev`, `listTasks` orders by `createdAt` unless `sort=dueAt` is passed, and has no urgency order or filter; `/staff/tasks` fetched only the default first page (20, oldest first) with no paging. C2 is now 🟨 Partial. Found while checking whether My Tasks' filters use the API.
+
+**Corrected 2026-10-20:** two lines still described the old My Tasks after the 2026-10-19 change: doc 05's `GET /tasks` wired-API line (`?overdue=true|false&sort=dueAt`; it now sends `page`, `limit`, `overdue=true` and `sort=createdAt|dueAt`) and doc 05's staff journey row "Prioritised by urgency then due date". Doc 04's supervisor row "Clear the approvals queue … Prioritised by urgency then due date" was wrong the same way: `GET /tasks/approvals` also orders by `createdAt` unless `sort=dueAt` is passed. Separately, docs 02 and 05 said `validateParallelRouting` "mirrors the backend's checks"; it lacked the per-stage fallback rule and the backend's "cannot reach a terminal stage" loop check, so stage add/delete could still 422. Both now run in `validateDefinition`.
+
+**Corrected 2026-11-09:** doc 01's `GET /files/:token` row said file links need the Bearer token as well as the link (`f3ebfb4`, 2026-11-04). PR #67 (`42ed468`) mounted `/files` before `authenticate` again: the encrypted token names the user and the files service re-checks their permissions. Checked live: a version's `fileUrl` fetched with no `Authorization` header returned 200. The frontend still sends the token, which is harmless. The "no UI" sections of doc 01 §7 and doc 05 ("nothing currently known to be backend-complete with zero UI") stopped being true when PR #67 landed and now list its routes. Two counts were already wrong before PR #67: doc 03 Phase 1 said 78 permissions, but `f3ebfb4` had made it 79 (`document:download_original`); and doc 02's personas still had the 2026-10-15 grant counts for management (27, really 29) and the auditor (26, really 30) after the 2026-10-29 control-exception grants. Re-derived from `seed-system.ts` and `permissions.constants.ts` at `ab7e1e8` and `42ed468`. Found while recording PR #67.
+
+**Corrected 2026-11-10 (2):** doc 05's page table gave `/workflow-instances/[id]` 547 lines; on `feat/workstreams` (`f4e313e`) it was 548. Re-counted with `wc -l` after tickets 05–06 (551). Found while recording them.
+
+**Corrected 2026-11-10:** doc 05's page table gave `/upload` 926 lines and `/doc/[id]` 707; on `dev` (`4a267e1`) they were 818 and 693. Re-counted with `wc -l` after the workstream change (856 and 694). Found while recording ticket 04.
+
+**Corrected 2026-11-03:** doc 05's backlog item 20a still said the backend accepts any upload `mimeType`. edms-backend `82c4707` (on `dev` 2026-10-29) enforces PDF, JPEG, PNG and TIFF, which doc 01 §7 already recorded. Found while syncing the docs with backend PR #62.
+
+**Corrected 2026-11-16 (3):** doc 05's page table gave `/doc/[id]` 733 lines and `/workflow-instances/[id]` 550; on `dev` (`dc9aba8`) they were 736 and 569. Re-counted with `wc -l` after the no-op `useCreateAuditLog` was deleted (714 and 568). The same pass found that hook in a third shared hook, `useWorkflowInstanceLifecycle` (hold/resume/close), which the 2026-10-15 count of its callers had missed. Found while recording that deletion.
+
+**Corrected 2026-11-16 (2):** doc 05's "By data source" bars read 55 API-only and 9 fixture-only pages, 71 in all, while the footnote under them had 54 + 8 + 1 + 6 = 69. The bars weren't redrawn when the footnote was updated on 2026-11-13. They now match the footnote, after the removal of `/supervisor/exceptions`: 54 + 7 + 1 + 6 = 68. Found while recording that removal.
+
+**Corrected 2026-11-16:** the route count stayed at 171 (2026-11-09, `42ed468`) in doc 01, this file and `AGENTS.md` through three backend merges. PR #69 (`4da2980`, 2026-11-10) added 9 routes (the email method, `/otp/request`, `/settings` and the five `/method-change/*` routes) and nobody re-counted, so it was already 180 when PR #71 made it 182. Re-derived at each commit with `git grep` over `src/modules/*.router.ts`: 180, 182, then 176 at `e033b58`. Doc 02's staff persona also still had the 2026-10-15 scope split (4 `global`); since PR #70 it is 16 `own`, 11 `department`, 2 `global`. Found while recording PRs #70–#73 (ticket `backend-dev-2026-11-12/06`).
 
 **Correction (2026-09-10).** Doc 05 stated `/admin/users` "writes the role matrix to
 `SEED`" and listed `useRole`/`useUpdateRole`/`useDeleteRole` etc. as dead — both were
@@ -551,7 +611,38 @@ The main ones:
 Dated revision banners at the top of each doc were left as history. Docs 03–05 gained a
 "Re-checked 2026-10-15" block listing which of their statements no longer hold.
 
+**2026-10-16 — every open backlog item re-checked**, against `edms-backend` `origin/dev`
+(`a88f279`), this repo, and the live API signed in as the seeded `tjoel+…` accounts. Three
+statements were wrong:
+
+- **DRIFT-14 was ranked 🔴 Critical but blocks nobody on the live tenant.** The 2026-10-15
+  pass read the seed and inferred the live state from it. Signed in, `staff_finance`,
+  `supervisor_finance`, `management_ops` and `auditor` all hold `workflow:view:global`, and
+  `GET /workflows` returns 200 for each — the 2026-10-08 routing test was right. The seed
+  upserts and never deletes, so the live rows are most likely left over from the
+  pre-2026-09-16 seed (not proven: that seed's `workflow:route` grants are gone). Downgraded
+  to 🟠 latent: a freshly seeded tenant would still hit it. Corrected in docs 01–05. **Lesson:
+  for a permission question, check the live `permissions` array, not just the seed.**
+- **DRIFT-19 / backlog #19b were still listed as waiting on the backend.** List deadlines
+  (`stageDueAt` in `GET /tasks` and `GET /workflow-instances`) and `GET /sla/outcomes/summary`
+  shipped in PR #50 and were verified 2026-10-13 (TEST_PLAN Phase U). Doc 01 §7 already listed
+  the endpoint; the register row and doc 05 #19b never caught up.
+- **Backlog #20 understated the signed-URL bypass.** It named `GET /documents/:id` and the
+  lists; `GET /documents/:id/versions` (`listVersions`) hands out signed URLs at view rights
+  too. Doc 02 B3 already said so.
+
+Re-confirmed open, no change: the JSON 404 handler (HTML 404 live), cabinet grants on
+document reads, login rate limiting, the `review` signature, retention (model only), the
+pagination caps, the OCR stuck-job sweep, `Finding`, branding, SoD, tests, and the 14 mock
+pages.
+
 ---
+
+**Corrected 2026-11-25:** doc 05 still listed find in a scanned PDF as ✅ from 2026-10-08. It has
+not worked since the server began watermarking PDFs (PR #64, 2026-11-04), because the mark is text.
+Fixed the same day.
+Doc 05 also said downloads and exports are unmarked (they have been marked since that PR), and
+doc 01 §9 said the mark carries the viewer's IP (on live it is Render's internal address).
 
 ## Relationship to the older docs
 

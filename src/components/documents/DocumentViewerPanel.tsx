@@ -1,5 +1,8 @@
 'use client';
 
+import { useEffect, useState } from 'react';
+
+import { filesService, isWatermarkable, type FileFetchError } from '@/apis/services/files.service';
 import { Icon } from '@/components/ui/Icons';
 import { PdfViewer } from '@/components/documents/PdfViewer';
 import type { DocumentSignatureFieldUI } from '@/components/documents/types';
@@ -8,26 +11,25 @@ import { fileKindLabel } from '@/constants/uploadTypes';
 export interface DocumentViewerPanelProps {
   documentTitle: string;
   confidentiality: string;
-  /** Absolute, percent-encoded S3 URL, or undefined if none/not renderable. */
+  /** The API's file link (`/files/:token`), or undefined if none/not renderable. */
   fileUrl?: string;
   /** Raw fileKey before validation — used only to distinguish "no file" from
    *  "file location isn't a real URL" in the empty state. */
   rawFileKey?: string;
   fileMimeType: string;
-  showWatermark: boolean;
-  watermarkText: string;
   zoom: number;
   onZoomChange: (zoom: number) => void;
   signatures: DocumentSignatureFieldUI[];
   sealed: boolean;
   lockedByOther: boolean;
   onSignatureFieldClick: (index: number) => void;
-  getSignerName: (userId: string) => string;
-  /** `document:download` plus clearance for this document's tier. Also decides
-   *  whether a PDF's text can be selected and copied. */
+  /** The backend issued a `downloadUrl` for a type it can watermark (`canDownloadVersion`).
+   *  Also decides whether a PDF's text can be selected and copied. */
   canDownload: boolean;
-  /** The page's own (audited) download; without one the button opens the file. */
+  /** The page's own download, from the backend's `downloadUrl`. */
   onDownload?: () => void;
+  /** Leaves Download out of the PDF viewer bar, for a page with its own button. */
+  hideDownloadButton?: boolean;
   /** `document:print` plus clearance. PDFs only. */
   canPrint: boolean;
   /** The audited permission check run before printing; false cancels. */
@@ -35,6 +37,69 @@ export interface DocumentViewerPanelProps {
   /** The version's OCR text, searched and shown when a PDF is a scan. */
   ocrText?: string | null;
   ocrStatus?: string;
+}
+
+/** The first link seen for a file. Each refetch mints a new token in the link's
+ *  path, which would otherwise reload the PDF or image. */
+function useFirstUrlFor(fileKey: string | undefined, url: string | undefined) {
+  const key = fileKey ?? url?.split('?')[0];
+  const [first, setFirst] = useState({ key, url });
+  if (first.key !== key) setFirst({ key, url });
+  return first.key === key ? first.url : url;
+}
+
+/** The image behind a file link, fetched with the session; watermarked like a PDF (PR #67). */
+function SecureImage({ url, alt }: { url: string; alt: string }) {
+  const [state, setState] = useState<{ src?: string; error?: string }>({});
+  useEffect(() => {
+    let cancelled = false;
+    let src: string | undefined;
+    setState({});
+    filesService
+      .fetch(url, 'preview')
+      .then((blob) => {
+        src = URL.createObjectURL(blob);
+        if (cancelled) URL.revokeObjectURL(src);
+        else setState({ src });
+      })
+      .catch((err: FileFetchError) => {
+        if (cancelled) return;
+        setState({
+          error:
+            err.status === 403
+              ? "You don't have permission to view this image."
+              : err.message || "The image couldn't be loaded.",
+        });
+      });
+    return () => {
+      cancelled = true;
+      if (src) URL.revokeObjectURL(src);
+    };
+  }, [url]);
+
+  if (state.error)
+    return (
+      <div className="empty" style={{ padding: '48px 16px' }}>
+        <Icon name="doc" size={32} />
+        <div className="h3 mt-4 mb-2">Preview not available</div>
+        <p className="caption">{state.error}</p>
+      </div>
+    );
+  if (!state.src) return <div className="caption" style={{ padding: 48 }}>Loading image…</div>;
+  return (
+    <img
+      src={state.src}
+      alt={alt}
+      draggable={false}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{
+        maxWidth: '100%',
+        display: 'block',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+      }}
+    />
+  );
 }
 
 /**
@@ -52,40 +117,37 @@ export function DocumentViewerPanel({
   fileUrl,
   rawFileKey,
   fileMimeType,
-  showWatermark,
-  watermarkText,
   zoom,
   onZoomChange,
   signatures,
   sealed,
   lockedByOther,
   onSignatureFieldClick,
-  getSignerName,
   canDownload,
   onDownload,
+  hideDownloadButton = false,
   canPrint,
   onBeforePrint,
   ocrText,
   ocrStatus,
 }: DocumentViewerPanelProps) {
   const isPdf = fileMimeType === 'application/pdf';
-  // TIFF is an `image/*` type but only Safari can draw it in an <img> — in
-  // Chrome/Firefox it would be a broken image, so it takes the "no preview"
-  // path along with DOCX/XLSX until a renderer exists for those.
+  // Only Safari draws TIFF in an <img>, so it takes the "no preview" path, as do
+  // DOCX/XLSX uploaded before only PDF and images were accepted.
   const isImage = fileMimeType.startsWith('image/') && fileMimeType !== 'image/tiff';
 
   const downloadLabel = 'Download a copy';
+  // Shown from the first link; download links take the newest, which hasn't expired.
+  const shownUrl = useFirstUrlFor(rawFileKey, fileUrl);
 
-  if (fileUrl && isPdf) {
+  if (shownUrl && isPdf) {
     return (
       <div className="viewer doc-viewer-col">
         <PdfViewer
-          fileUrl={fileUrl}
+          fileUrl={shownUrl}
           title={documentTitle}
           zoom={zoom}
           onZoomChange={onZoomChange}
-          showWatermark={showWatermark}
-          watermarkText={watermarkText}
           allowCopy={canDownload}
           canPrint={canPrint}
           onBeforePrint={onBeforePrint}
@@ -93,7 +155,8 @@ export function DocumentViewerPanel({
           ocrStatus={ocrStatus}
           actions={
             canDownload &&
-            (onDownload ? (
+            !hideDownloadButton &&
+            onDownload && (
               <button
                 className="icon-btn"
                 onClick={onDownload}
@@ -102,18 +165,7 @@ export function DocumentViewerPanel({
               >
                 <Icon name="download" size={16} />
               </button>
-            ) : (
-              <a
-                className="icon-btn"
-                href={fileUrl}
-                target="_blank"
-                rel="noreferrer"
-                title={downloadLabel}
-                aria-label={downloadLabel}
-              >
-                <Icon name="download" size={16} />
-              </a>
-            ))
+            )
           }
         />
       </div>
@@ -151,12 +203,6 @@ export function DocumentViewerPanel({
             position: 'relative',
           }}
         >
-          {showWatermark && (
-            <div className="watermark" style={{ pointerEvents: 'none' }}>
-              <span>{watermarkText}</span>
-            </div>
-          )}
-
           {!fileUrl ? (
             <div className="empty" style={{ padding: '48px 16px' }}>
               <Icon name="doc" size={32} />
@@ -167,19 +213,8 @@ export function DocumentViewerPanel({
                   : 'This version has no file attached.'}
               </p>
             </div>
-          ) : isImage ? (
-            <img
-              src={fileUrl}
-              alt={documentTitle}
-              draggable={false}
-              onContextMenu={(e) => e.preventDefault()}
-              style={{
-                maxWidth: '100%',
-                display: 'block',
-                userSelect: 'none',
-                WebkitUserSelect: 'none',
-              }}
-            />
+          ) : isImage && shownUrl ? (
+            <SecureImage url={shownUrl} alt={documentTitle} />
           ) : (
             <div className="empty" style={{ padding: '48px 16px' }}>
               <Icon name="doc" size={32} />
@@ -188,23 +223,15 @@ export function DocumentViewerPanel({
                 {fileKindLabel(fileMimeType)} can’t be previewed yet.
                 {canDownload
                   ? ' Download it to read it.'
-                  : ` Download is turned off for ${confidentiality} documents.`}
+                  : isWatermarkable(fileMimeType)
+                    ? ` Download is turned off for ${confidentiality} documents.`
+                    : ' Only the original file can be downloaded, with the Download original permission.'}
               </p>
-              {canDownload &&
-                (onDownload ? (
-                  <button className="btn btn-secondary btn-sm" onClick={onDownload}>
-                    <Icon name="download" size={13} /> Download
-                  </button>
-                ) : (
-                  <a
-                    className="btn btn-secondary btn-sm"
-                    href={fileUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <Icon name="download" size={13} /> Download
-                  </a>
-                ))}
+              {canDownload && onDownload && (
+                <button className="btn btn-secondary btn-sm" onClick={onDownload}>
+                  <Icon name="download" size={13} /> Download
+                </button>
+              )}
             </div>
           )}
 
@@ -219,7 +246,7 @@ export function DocumentViewerPanel({
               }}
             >
               {s.signedBy
-                ? getSignerName(s.signedBy)
+                ? s.signer?.name || 'Unknown user'
                 : '✎ ' + (s.field || s.fieldName || 'Signature')}
             </div>
           ))}

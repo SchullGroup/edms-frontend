@@ -88,7 +88,7 @@ const TOPICS: Topic[] = [
     body: (
       <>
         <p>
-          <b>Search</b> looks through document titles, their metadata and the text inside them,
+          <b>Search</b> looks through document titles, their filing details and the text inside them,
           including text read from scanned pages. A newly uploaded document can take a few minutes
           before its text is searchable. Press <span className="kbd">/</span> anywhere to jump to
           the search box.
@@ -108,7 +108,7 @@ const TOPICS: Topic[] = [
   {
     id: 'upload',
     title: 'Upload and file documents',
-    keywords: 'add new file batch pdf word excel size type metadata',
+    keywords: 'add new file batch pdf image jpg png scan size type metadata filing details document fields',
     body: (
       <>
         <p>
@@ -117,8 +117,9 @@ const TOPICS: Topic[] = [
           asks for. You can add several files at once and file them all together.
         </p>
         <p>
-          Accepted files: PDF, Word (.docx), Excel (.xlsx), TIFF, JPG and PNG, up to 100 MB each.
-          PDFs and JPG/PNG images open in the viewer; other types can be downloaded.
+          Accepted files: PDF up to 100 MB, JPG and PNG up to 10 MB. Every file is read by OCR so
+          its text can be searched and summarised, and opens in the viewer. To upload a Word or
+          Excel file, or a TIFF scan, save it as PDF first.
         </p>
       </>
     ),
@@ -171,8 +172,9 @@ const TOPICS: Topic[] = [
           permissions.
         </p>
         <p>
-          Confidential and higher documents carry a watermark with the level and your name, on
-          screen and on anything you print. Downloaded copies are the original file.
+          PDFs and images carry a watermark on screen, on anything you print, and in copies you
+          download. It shows your name, the time and your network address, or whichever of those
+          your administrator has chosen. Only some roles can download the unmarked original.
         </p>
         <p>
           If you can’t open a document, choose <b>Request access</b>. Your request goes for
@@ -358,7 +360,7 @@ const TOPICS: Topic[] = [
         <p>
           A workflow is a series of stages. For each stage choose who acts (a person or a role),
           which actions they can take, and how long they have. Conditions can send a document down
-          different paths by its urgency, confidentiality or a metadata field.
+          different paths by its urgency, confidentiality or a document field.
         </p>
         <p>
           Request changes isn’t available on the first stage, since there’s nothing to send it back
@@ -392,6 +394,21 @@ const TOPICS: Topic[] = [
         workflow designs, to see the history of your setup), action and person; the admin audit log
         also filters by date. <b>Verify</b> checks the trail hasn’t been altered. <b>Export</b>{' '}
         downloads what you’ve filtered as CSV.
+      </p>
+    ),
+  },
+  {
+    id: 'control-exceptions',
+    title: 'Audit findings',
+    keywords: 'audit finding internal control exception procurement quotes management report',
+    for: ['auditor', 'management'],
+    body: (
+      <p>
+        An audit finding is an issue found in a transaction or department, such as a contract
+        awarded without competing quotes. The internal control unit raises one in{' '}
+        <b>Audit Findings</b>, can edit it while it’s open, then reports it to management.
+        Management acknowledges it and records how it was resolved. <b>Report</b> counts
+        them by status, category, severity and department.
       </p>
     ),
   },

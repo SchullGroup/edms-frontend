@@ -571,7 +571,7 @@ export const EPICS: Epic[] = [
         id: 'E4',
         title: 'Review what each role can do',
         statement:
-          'As Bola, I want to see exactly what each role can do, so that I can check the system matches my organisation’s separation-of-duties policy.',
+          'As Bola, I want to see exactly what each role can do, so that I can check the system matches how my organisation divides responsibilities.',
         status: 'progress',
         note: 'The six roles ship as standard and are consistent across every organisation.',
       },
@@ -658,14 +658,16 @@ export const EPICS: Epic[] = [
         title: 'Track findings to closure',
         statement:
           'As Femi, I want to raise a finding against a document or process, assign an owner and a due date, and track it, so that issues are resolved rather than noted.',
-        status: 'preview',
+        status: 'planned',
+        note: 'Audit findings (H4) cover raising and resolving issues today; owners and due dates are planned.',
       },
       {
-        id: 'H3',
-        title: 'Verify separation of duties',
+        id: 'H4',
+        title: 'Report audit findings to management',
         statement:
-          'As Femi, I want the system to prevent one person both approving and auditing the same document, so that the control is structural rather than a policy people remember.',
-        status: 'planned',
+          'As Femi, in the internal control unit, I want to record an issue I found in a transaction or department and report it to management, so that someone with authority acknowledges it and records how it was resolved.',
+        status: 'progress',
+        note: 'The screens are built; they switch on once your organisation is set up for them.',
       },
     ],
   },

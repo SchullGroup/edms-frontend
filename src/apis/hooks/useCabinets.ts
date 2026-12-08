@@ -109,10 +109,10 @@ export function useAddMetadataField() {
     }) => cabinetsService.addMetadataField(cabinetId, data),
     onSuccess: (_, { cabinetId }) => {
       queryClient.invalidateQueries({ queryKey: cabinetKeys.detail(cabinetId) });
-      addToast('Metadata field added', 'success');
+      addToast('Document field added', 'success');
     },
     onError: (err: any) => {
-      addToast(err.response?.data?.message || 'Failed to add metadata field', 'error');
+      addToast(err.response?.data?.message || 'Failed to add document field', 'error');
     },
   });
 }
@@ -133,10 +133,10 @@ export function useUpdateMetadataField() {
     }) => cabinetsService.updateMetadataField(cabinetId, fieldId, updates),
     onSuccess: (_, { cabinetId }) => {
       queryClient.invalidateQueries({ queryKey: cabinetKeys.detail(cabinetId) });
-      addToast('Metadata field updated', 'success');
+      addToast('Document field updated', 'success');
     },
     onError: (err: any) => {
-      addToast(err.response?.data?.message || 'Failed to update metadata field', 'error');
+      addToast(err.response?.data?.message || 'Failed to update document field', 'error');
     },
   });
 }
@@ -150,10 +150,10 @@ export function useDeleteMetadataField() {
       cabinetsService.deleteMetadataField(cabinetId, fieldId),
     onSuccess: (_, { cabinetId }) => {
       queryClient.invalidateQueries({ queryKey: cabinetKeys.detail(cabinetId) });
-      addToast('Metadata field removed', 'info');
+      addToast('Document field removed', 'info');
     },
     onError: (err: any) => {
-      addToast(err.response?.data?.message || 'Failed to remove metadata field', 'error');
+      addToast(err.response?.data?.message || 'Failed to remove document field', 'error');
     },
   });
 }

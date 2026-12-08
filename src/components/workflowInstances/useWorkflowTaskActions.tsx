@@ -9,19 +9,20 @@ import {
   type PickedDocument,
   type UploadDefaults,
 } from './WorkflowDocumentPicker';
-import { useCreateAuditLog } from '@/apis/hooks/useAudit';
-import { useSignAndApprove } from '@/hooks/useSignAndApprove';
+import { useSignAndApprove, useSignatureUpload, type SignatureImage } from '@/hooks/useSignAndApprove';
+import { SignaturePad } from '@/components/documents/SignaturePad';
+import { DelegatePicker } from '@/components/delegations/DelegatePicker';
 import { DocumentScopeField, HeldBackNote, scopedDocuments } from './DocumentScopeField';
-import type { TaskActionRequest, User } from '@/types/models';
+import type { TaskActionRequest, TaskActionSignature } from '@/types/models';
 
 export interface WorkflowTaskActionsArgs {
   /** The task being actioned — must be the caller's active, current-stage task. */
   taskId: string | undefined;
   stageLabel: string;
-  /** The task's documents the caller has Action access to — the only ones an
-   *  action can cover. */
+  /** The task's documents the caller can open and has Action access to: the
+   *  only ones an action can cover. */
   documents: { id: string; title: string }[];
-  /** The task's documents the caller has no Action access to. They're never
+  /** The task's other documents (can't open, or no Action access). Never
    *  offered, and any action then names its documents. */
   heldBackDocuments?: { id: string; title: string }[];
   /** The task's documents already actioned on it (a partial action keeps the
@@ -29,15 +30,14 @@ export interface WorkflowTaskActionsArgs {
   actionedDocumentIds?: string[];
   /** Pre-ticked in the "Request changes" picker — the one being viewed. */
   selectedDocumentId?: string;
-  /** Audit-log target — the workflow's primary document. */
-  auditTargetId: string;
   /** The workflow instance — documents picked on "Mark reviewed" attach to it. */
   instanceId: string;
   /** Holds `workflow_instance:create`, which `POST /workflow-instances/:id/documents` requires. */
   canAttachDocuments: boolean;
+  /** Sent with each attached document; required when a stage uses `submitter_manager`. */
+  submitterId?: string;
   /** Starting cabinet/confidentiality/urgency for a file uploaded in the picker. */
   uploadDefaults?: UploadDefaults;
-  users: User[];
   me: { id: string; name: string };
 }
 
@@ -54,30 +54,27 @@ export function useWorkflowTaskActions({
   heldBackDocuments = [],
   actionedDocumentIds = [],
   selectedDocumentId,
-  auditTargetId,
   instanceId,
   canAttachDocuments,
+  submitterId,
   uploadDefaults,
-  users,
   me,
 }: WorkflowTaskActionsArgs) {
   const { openModal, openConfirm, addToast } = useUIStore();
   const taskAction = useTaskAction();
   const attachDocument = useAttachWorkflowDocument();
-  const createAuditLog = useCreateAuditLog();
   const { promptSignAndApprove } = useSignAndApprove();
+  const uploadSignature = useSignatureUpload();
   const heldBack = heldBackDocuments.length;
 
   const runAction = (
     actionReq: TaskActionRequest,
-    audit: { action: string; detail: string },
     toast: { message: string; kind: 'success' | 'warning' | 'error' },
   ) => {
     if (!taskId) return;
     return taskAction
       .mutateAsync({ id: taskId, actionReq })
       .then(() => {
-        createAuditLog.mutate({ action: audit.action, target: auditTargetId, detail: audit.detail });
         addToast(toast.message, toast.kind);
       })
       .catch((err: any) => {
@@ -92,25 +89,24 @@ export function useWorkflowTaskActions({
   // (`POST /workflow-instances/:id/documents`, allowed for the active task's
   // holder), then the review is sent.
   //
-  // Two steps in the one modal: 1) optionally pick documents, 2) optional
-  // comment and confirm. "Next"/"Back" swap the modal's content and return
-  // `false` so the modal stays open; the selection and comment carry across
-  // both ways. Without `workflow_instance:create` there's nothing to attach
-  // with, so it opens straight on step 2.
+  // Step 1 picks documents (skipped without `workflow_instance:create`); step 2
+  // signs, required since edms-backend `ae08ef5`. The pad starts empty on each visit.
   const actReview = () => {
     if (!taskId) return;
     let picked: PickedDocument[] = [];
     let commentText = '';
+    let sig: SignatureImage | null = null;
     const reviewed = new Set(documents.map((d) => d.id));
-    // Survives a retry after a partial failure, so nothing is attached twice.
+    // Both survive a retry after a partial failure, so nothing is sent twice.
     const attached = new Set<string>();
+    let uploaded: { image: SignatureImage; signature: TaskActionSignature } | null = null;
     const title = `Mark reviewed — ${stageLabel}`;
 
-    const submit = async () => {
+    const submit = async (image: SignatureImage) => {
       for (const doc of picked) {
         if (attached.has(doc.id)) continue;
         try {
-          await attachDocument.mutateAsync({ instanceId, documentId: doc.id });
+          await attachDocument.mutateAsync({ instanceId, documentId: doc.id, submitterId });
           attached.add(doc.id);
         } catch (err: any) {
           addToast(
@@ -120,18 +116,21 @@ export function useWorkflowTaskActions({
           return false;
         }
       }
+      if (uploaded?.image !== image) {
+        try {
+          uploaded = { image, signature: await uploadSignature(taskId, image) };
+        } catch (err: any) {
+          addToast(err?.message || 'Could not upload the signature', 'error');
+          return false;
+        }
+      }
       const scope = scopedDocuments(documents, reviewed, heldBack);
       return runAction(
         {
           action: 'review',
+          signature: uploaded.signature,
           ...(commentText.trim() ? { comment: commentText.trim() } : {}),
           ...(scope ? { documents: scope } : {}),
-        },
-        {
-          action: 'REVIEW',
-          detail: `Reviewed stage “${stageLabel}”${
-            picked.length ? `, attaching ${picked.map((d) => d.title).join(', ')}` : ''
-          }`,
         },
         { message: 'Reviewed — advanced to next stage', kind: 'success' },
       );
@@ -140,6 +139,7 @@ export function useWorkflowTaskActions({
     const openStepOne = () =>
       openModal({
         title,
+        size: 'lg',
         body: (
           <div>
             <div className="caption mb-2">Step 1 of 2 — attach documents (optional)</div>
@@ -172,13 +172,15 @@ export function useWorkflowTaskActions({
         ],
       });
 
-    const openStepTwo = () =>
+    const openStepTwo = () => {
+      sig = null;
       openModal({
         title,
+        size: 'lg',
         body: (
           <div>
             {canAttachDocuments && (
-              <div className="caption mb-2">Step 2 of 2 — add a comment</div>
+              <div className="caption mb-2">Step 2 of 2 — sign and confirm</div>
             )}
             {picked.length > 0 && (
               <div className="field">
@@ -196,6 +198,12 @@ export function useWorkflowTaskActions({
               heldBack={heldBack}
               label="Mark which documents reviewed?"
             />
+            <div className="field mb-4">
+              <label>
+                Signature <span className="req">*</span>
+              </label>
+              <SignaturePad onChange={(r) => (sig = r)} />
+            </div>
             <div className="field">
               <label>Comment (optional)</label>
               <textarea
@@ -229,11 +237,16 @@ export function useWorkflowTaskActions({
                 addToast('Pick at least one document to mark reviewed', 'error');
                 return false;
               }
-              return submit();
+              if (!sig) {
+                addToast('Add a signature to mark reviewed', 'error');
+                return false;
+              }
+              return submit(sig);
             },
           },
         ],
       });
+    };
 
     if (canAttachDocuments) openStepOne();
     else openStepTwo();
@@ -247,12 +260,6 @@ export function useWorkflowTaskActions({
       title: stageLabel,
       documents,
       heldBack,
-      onSuccess: () =>
-        createAuditLog.mutate({
-          action: 'APPROVE',
-          target: auditTargetId,
-          detail: `Signed & approved stage “${stageLabel}”`,
-        }),
     });
   };
 
@@ -322,16 +329,11 @@ export function useWorkflowTaskActions({
               addToast('A reason is required', 'error');
               return false;
             }
-            const titles = documents.filter((d) => chosen.has(d.id)).map((d) => d.title);
             return runAction(
               {
                 action: 'request_changes',
                 comment: reasonText.trim(),
                 documents: [...chosen].map((documentId) => ({ documentId })),
-              },
-              {
-                action: 'REQUEST_CHANGES',
-                detail: `Changes requested on ${titles.join(', ')}: ${reasonText.trim()}`,
               },
               { message: 'Returned to previous stage with reason', kind: 'warning' },
             );
@@ -406,10 +408,6 @@ export function useWorkflowTaskActions({
                 ...(scope ? { documents: scope } : {}),
               },
               {
-                action: 'REJECT',
-                detail: `Rejected${multi ? ` ${titles.join(', ')}` : ''}: ${reasonText.trim()}`,
-              },
-              {
                 message: scope
                   ? `Rejected ${titles.length} of ${documents.length + heldBack} documents`
                   : 'Rejected — workflow ended',
@@ -426,6 +424,7 @@ export function useWorkflowTaskActions({
   const actDelegate = () => {
     if (!taskId) return;
     let delegateId = '';
+    let delegateName = '';
     let note = '';
     openModal({
       title: 'Delegate this stage',
@@ -438,16 +437,14 @@ export function useWorkflowTaskActions({
             <label>
               Delegate to <span className="req">*</span>
             </label>
-            <select className="input" onChange={(e) => (delegateId = e.target.value)}>
-              <option value="">Select a person…</option>
-              {users
-                .filter((u) => u.status === 'active' && u.id !== me.id)
-                .map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name}
-                  </option>
-                ))}
-            </select>
+            <DelegatePicker
+              onChange={(id, user) => {
+                delegateId = id;
+                delegateName = user?.name ?? '';
+              }}
+              placeholder="Select a person…"
+              ariaLabel="Delegate to"
+            />
           </div>
           <div className="field">
             <label>Note</label>
@@ -469,10 +466,9 @@ export function useWorkflowTaskActions({
               addToast('Pick someone to delegate to', 'error');
               return false;
             }
-            const name = users.find((u) => u.id === delegateId)?.name || 'another user';
+            const name = delegateName || 'another user';
             return runAction(
               { action: 'delegate', delegateId, ...(note.trim() ? { comment: note.trim() } : {}) },
-              { action: 'DELEGATE', detail: `Delegated “${stageLabel}” to ${name}` },
               { message: `Delegated to ${name}`, kind: 'success' },
             );
           },
@@ -491,7 +487,6 @@ export function useWorkflowTaskActions({
       onConfirm: () =>
         runAction(
           { action: 'close', comment: 'Closed by ' + me.name },
-          { action: 'CLOSE', detail: `Closed workflow at stage “${stageLabel}”` },
           { message: 'Workflow closed', kind: 'success' },
         ),
     });

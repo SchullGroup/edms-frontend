@@ -4,12 +4,29 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useStore } from '@/store/useStore';
 import { useUIStore } from '@/store/useUIStore';
-import { authService } from '@/apis/services/auth.service';
+import { authService, type LoginResponseData } from '@/apis/services/auth.service';
+import type { MfaChallenge, MfaMethod, MfaSetupChallenge } from '@/types/models';
+import { mfaErrorText, useResendCountdown } from '@/components/security/mfaParts';
+import { CodeBoxes } from '@/components/auth/CodeBoxes';
+import { MfaSetupStep } from '@/components/auth/MfaSetupStep';
+import {
+  BackToSignIn,
+  STEP_ICON,
+  TimedOutCard,
+  formatSeconds,
+  maskEmail,
+} from '@/components/auth/signInParts';
 import { useMutation } from '@tanstack/react-query';
 import Cookies from 'js-cookie';
 import { AuthShell } from '@/components/auth/AuthShell';
 import { PasswordInput } from '@/components/auth/PasswordInput';
 import { getBrandPreset } from '@/lib/brand';
+import {
+  SESSION_END_COPY,
+  SIGNED_OUT_PARAM,
+  isSessionEndReason,
+  type SessionEndReason,
+} from '@/lib/sessionEnd';
 import {
   PORTAL_BY_KEY,
   fallbackPermissionsForRoles,
@@ -57,18 +74,50 @@ export default function LoginPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser, router]);
 
+  // The proxy's `?signedOut=` reason, read once and dropped from the URL so a reload doesn't repeat it.
+  const [signedOut, setSignedOut] = useState<SessionEndReason | null>(null);
+  useEffect(() => {
+    const reason = new URLSearchParams(window.location.search).get(SIGNED_OUT_PARAM);
+    if (!isSessionEndReason(reason)) return;
+    if (reason !== 'expired') setSignedOut(reason);
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
+  // Set when the password was right but the account has two-step sign-in on.
+  const [mfa, setMfa] = useState<MfaChallenge | null>(null);
+  // Set when an admin requires two-step sign-in and it isn't set up yet.
+  const [mfaSetup, setMfaSetup] = useState<MfaSetupChallenge | null>(null);
+
+  const finishSignIn = (data: LoginResponseData) => {
+    setCurrentUser(data.user);
+    addToast(`Welcome back, ${data.user.name.split(' ')[0]}`, 'success');
+  };
+
   const loginMutation = useMutation({
     mutationFn: async () => {
       return authService.login({ email, password });
     },
     onSuccess: (data) => {
-      setCurrentUser(data.user);
-      addToast(`Welcome back, ${data.user.name.split(' ')[0]}`, 'success');
+      if ('mfaRequired' in data) {
+        setMfa(data);
+        return;
+      }
+      if ('mfaSetupRequired' in data) {
+        setMfaSetup(data);
+        return;
+      }
+      finishSignIn(data);
     },
     onError: (err: any) => {
       addToast(err.response?.data?.message || 'Login failed. Check your credentials.', 'error');
     },
   });
+
+  const startAgain = () => {
+    setMfa(null);
+    setMfaSetup(null);
+    setPassword('');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,17 +133,54 @@ export default function LoginPage() {
     setPassword(testPassword);
   };
 
-  const isDev = process.env.NODE_ENV === 'development';
+  // const isDev = process.env.NODE_ENV === 'development';
   // The fixture logins belong to our own deployment, so a white-labelled build
   // never shows them — not even in development.
   const { loginTestAccounts } = getBrandPreset().features;
 
   if (currentUser) return null;
 
+  if (mfaSetup) {
+    return (
+      <AuthShell>
+        <MfaSetupStep
+          key={mfaSetup.mfaSetupToken}
+          mfaSetupToken={mfaSetup.mfaSetupToken}
+          email={email}
+          onSignedIn={finishSignIn}
+          onStartAgain={startAgain}
+        />
+      </AuthShell>
+    );
+  }
+
+  if (mfa) {
+    return (
+      <AuthShell>
+        <MfaStep
+          key={mfa.mfaToken}
+          mfaToken={mfa.mfaToken}
+          method={mfa.mfaMethod ?? 'authenticator'}
+          email={email}
+          onSignedIn={finishSignIn}
+          onStartAgain={startAgain}
+        />
+      </AuthShell>
+    );
+  }
+
   return (
     <AuthShell>
       <div className="page-title mb-1">Sign in</div>
       <p className="text-sm text-muted">Enter your credentials to access your secure portal.</p>
+
+      {signedOut && (
+        <div className="banner info" role="status">
+          <span>
+            <strong>{SESSION_END_COPY[signedOut].title}.</strong> {SESSION_END_COPY[signedOut].body}
+          </span>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div>
@@ -136,7 +222,8 @@ export default function LoginPage() {
         </button>
       </form>
 
-      {isDev && loginTestAccounts && (
+      {/* {isDev && loginTestAccounts && ( */}
+      {loginTestAccounts && (
         <div className="mt-8 border-t border-(--border) pt-5">
           <div className="mb-3 text-xs font-semibold uppercase text-(--text-soft)">
             Test accounts
@@ -195,5 +282,237 @@ export default function LoginPage() {
         </div>
       )}
     </AuthShell>
+  );
+}
+
+/** How long the backend's challenge token lasts (`mfa-challenge.ts`, 5m). */
+const CHALLENGE_MS = 5 * 60 * 1000;
+
+/** The second sign-in step. A full code submits itself; an expired challenge needs the password again. */
+function MfaStep({
+  mfaToken,
+  method,
+  email,
+  onSignedIn,
+  onStartAgain,
+}: {
+  mfaToken: string;
+  /** Email and SMS users get a code sent on arrival; app users read it off their app. */
+  method: MfaMethod;
+  email: string;
+  onSignedIn: (data: LoginResponseData) => void;
+  onStartAgain: () => void;
+}) {
+  const { appName } = getBrandPreset();
+  const sendsCode = method !== 'authenticator';
+  const [useRecovery, setUseRecovery] = useState(false);
+  const [code, setCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [error, setError] = useState('');
+  const [wrongCode, setWrongCode] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const [challengeId, setChallengeId] = useState('');
+  const { secondsLeft, restart } = useResendCountdown();
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setExpired(true), CHALLENGE_MS);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const sendCode = useMutation({
+    mutationFn: () => authService.requestLoginOtp(mfaToken),
+    onSuccess: (c) => {
+      setChallengeId(c.challengeId);
+      setCode('');
+      setWrongCode(false);
+      restart();
+    },
+    onError: (err: any) => {
+      if (err.response?.data?.code === 'MFA_CHALLENGE_INVALID') setExpired(true);
+      else setError(mfaErrorText(err, 'Couldn’t send the code. Try again.'));
+    },
+  });
+
+  // Once only (Strict Mode runs effects twice); a second send would hit the 60 s cooldown.
+  const sent = React.useRef(false);
+  const { mutate: send } = sendCode;
+  useEffect(() => {
+    if (!sendsCode || sent.current) return;
+    sent.current = true;
+    send();
+  }, [sendsCode, send]);
+
+  const verify = useMutation({
+    mutationFn: (proof: { code: string } | { recoveryCode: string }) =>
+      authService.verifyMfa(
+        'recoveryCode' in proof
+          ? { mfaToken, recoveryCode: proof.recoveryCode }
+          : { mfaToken, code: proof.code, ...(sendsCode ? { challengeId } : {}) },
+      ),
+    onSuccess: onSignedIn,
+    onError: (err: any) => {
+      if (err.response?.data?.code === 'MFA_CHALLENGE_INVALID') {
+        setExpired(true);
+        return;
+      }
+      setError(mfaErrorText(err, 'Couldn’t sign you in. Try again.'));
+      if (useRecovery) setRecoveryCode('');
+      else {
+        setCode('');
+        setWrongCode(true);
+      }
+    },
+  });
+
+  const canSubmitCode = code.length === 6 && (!sendsCode || !!challengeId);
+
+  const onCodeChange = (next: string) => {
+    setCode(next);
+    setWrongCode(false);
+    setError('');
+    if (next.length === 6 && (!sendsCode || challengeId) && !verify.isPending) verify.mutate({ code: next });
+  };
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (useRecovery) {
+      if (recoveryCode.trim()) verify.mutate({ recoveryCode: recoveryCode.trim() });
+    } else if (canSubmitCode) {
+      verify.mutate({ code });
+    }
+  };
+
+  const switchMode = () => {
+    setUseRecovery((v) => !v);
+    setError('');
+    setWrongCode(false);
+  };
+
+  if (expired) {
+    return (
+      <TimedOutCard
+        message="For your security, the code must be entered within 5 minutes of your password."
+        onStartAgain={onStartAgain}
+      />
+    );
+  }
+
+  const icon = useRecovery ? STEP_ICON.recovery : STEP_ICON[method];
+  const heading = useRecovery
+    ? 'Use a recovery code'
+    : method === 'email'
+      ? 'Check your inbox'
+      : method === 'sms'
+        ? 'Check your phone'
+        : 'Enter your verification code';
+
+  return (
+    <div className="flex flex-col">
+      <BackToSignIn onClick={onStartAgain} />
+      <form className="mfa-card" onSubmit={submit} noValidate>
+        <div className="mfa-icon">{icon}</div>
+        <h2 className="mt-4 text-[24px] font-bold tracking-[-0.01em]">{heading}</h2>
+        <p className="mt-2 text-sm leading-relaxed text-muted" style={{ textWrap: 'balance' }}>
+          {useRecovery ? (
+            'Enter one of the recovery codes you saved. Each works once.'
+          ) : method === 'email' ? (
+            <>
+              Enter the 6-digit code we sent to{' '}
+              <strong className="font-semibold text-(--ink)">{maskEmail(email)}</strong>
+            </>
+          ) : method === 'sms' ? (
+            'Enter the 6-digit code we texted to your registered phone number.'
+          ) : (
+            `Open your authenticator app and enter the 6-digit code for ${appName}.`
+          )}
+        </p>
+
+        <div className="mt-6 w-full">
+          {useRecovery ? (
+            <input
+              aria-label="Recovery code"
+              className="input w-full text-center"
+              style={{ height: 48, fontSize: 16, letterSpacing: '0.08em' }}
+              autoComplete="off"
+              placeholder="xxxxx-xxxxx"
+              value={recoveryCode}
+              onChange={(e) => {
+                setRecoveryCode(e.target.value);
+                setError('');
+              }}
+              aria-invalid={!!error}
+              aria-describedby={error ? 'mfa-error' : undefined}
+              disabled={verify.isPending}
+              autoFocus
+            />
+          ) : (
+            <CodeBoxes
+              value={code}
+              onChange={onCodeChange}
+              invalid={wrongCode}
+              disabled={verify.isPending || (sendsCode && !challengeId)}
+              describedBy={error ? 'mfa-error' : undefined}
+            />
+          )}
+          {error && (
+            <div id="mfa-error" role="alert" className="mt-3 text-[13px] text-(--status-overdue)">
+              {error}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          className="btn btn-primary mt-5 h-12 w-full justify-center"
+          disabled={verify.isPending || (useRecovery ? !recoveryCode.trim() : !canSubmitCode)}
+        >
+          {verify.isPending ? (
+            <>
+              <span className="btn-spinner" aria-hidden /> Verifying…
+            </>
+          ) : (
+            'Verify and sign in'
+          )}
+        </button>
+
+        {sendsCode && !useRecovery && (
+          <p className="mt-4 text-[13px] text-muted" aria-live="polite">
+            Didn’t get a code?{' '}
+            {sendCode.isPending ? (
+              <span className="font-medium">Sending…</span>
+            ) : secondsLeft > 0 ? (
+              <span className="font-medium">Resend in {formatSeconds(secondsLeft)}</span>
+            ) : (
+              <button
+                type="button"
+                className="text-btn font-semibold text-(--focus) hover:underline"
+                onClick={() => {
+                  setError('');
+                  sendCode.mutate();
+                }}
+              >
+                Send a new one
+              </button>
+            )}
+          </p>
+        )}
+
+        <div className="mt-5 w-full border-t border-(--border) pt-4">
+          <button
+            type="button"
+            className="text-btn text-[13px] font-medium text-(--focus) hover:underline"
+            onClick={switchMode}
+          >
+            {useRecovery
+              ? method === 'email'
+                ? 'Use an emailed code instead'
+                : method === 'sms'
+                  ? 'Use a texted code instead'
+                  : 'Use a code from my app instead'
+              : 'Use a recovery code'}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }
